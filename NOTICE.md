@@ -15,7 +15,7 @@ their own LICENSE files, and the JavaScript packages are installed from npm.
 
 | Package | Version | License | Used in |
 |---|---|---|---|
-| next | 16.4.5 | MIT | web |
+| next | 16.4.6 | MIT | web |
 | @anthropic-ai/sdk | 1.18.0 | MIT | web (agent request reader) |
 | zod | 4.6.7 | MIT | web |
 | server-only | 0.0.1 | MIT | web |
