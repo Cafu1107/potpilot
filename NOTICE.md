@@ -1,6 +1,6 @@
 # Third-party notices
 
-Aevum Starter Kit is MIT licensed (see [LICENSE](LICENSE)). It builds on the open-source projects below.
+PotPilot is based on the Aevum Starter Kit (MIT, PQA Labs). Both are MIT licensed (see [LICENSE](LICENSE)). It builds on the open-source projects below.
 None of their code is copied into this repository: the Solidity libraries are git submodules that keep
 their own LICENSE files, and the JavaScript packages are installed from npm.
 
@@ -16,6 +16,9 @@ their own LICENSE files, and the JavaScript packages are installed from npm.
 | Package | Version | License | Used in |
 |---|---|---|---|
 | next | 16.4.3 | MIT | web |
+| @anthropic-ai/sdk | 1.18.0 | MIT | web (agent request reader) |
+| zod | 4.6.7 | MIT | web |
+| server-only | 0.0.1 | MIT | web |
 | react, react-dom | 19.2.0 | MIT | web |
 | @rainbow-me/rainbowkit | 2.2.11 | MIT | web |
 | wagmi | 2.19.5 | MIT | web |

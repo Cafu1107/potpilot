@@ -1,199 +1,183 @@
 "use client";
 
-import { links, TUSD8_ADDRESS, erc20Abi } from "@aevum-kit/aevum";
-import { formatEther, formatUnits } from "viem";
-import { useAccount, useBalance, useBytecode, useReadContract, useWatchAsset } from "wagmi";
-import { CheckIcon, CrossIcon, WarnIcon } from "@/components/Icons";
-import { useToken } from "@/components/useToken";
+import { links } from "@aevum-kit/aevum";
+import { ConnectButton } from "@rainbow-me/rainbowkit";
+import Link from "next/link";
+import type { Address } from "viem";
+import { formatEther } from "viem";
+import { useAccount, useBalance, useReadContract, useReadContracts } from "wagmi";
+import { useTokenBalance } from "@/components/useToken";
+import { potAbi, potFactoryAbi } from "@/lib/abi";
+import { money, timeLeft } from "@/lib/format";
 import { useNetwork } from "@/lib/network";
-import { short } from "@/lib/order";
 
-type Status = "ok" | "warn" | "bad" | "idle";
-interface Check {
-  title: string;
-  status: Status;
-  value: string;
-  detail: string;
-  action?: { label: string; href?: string; onClick?: () => void };
-}
+export default function Home() {
+  const { net } = useNetwork();
+  const { address, isConnected, chainId } = useAccount();
+  const onChain = isConnected && chainId === net.chain.id;
 
-const DISCORD_FAUCET = "Verify in the QDay Discord, then run /faucet <your address> (1 tQDAY + 5 tUSD8, once). Docs › Get test tokens has the steps.";
-
-// Shown on a fork, where balances surprise people: they are the real testnet balances.
-const FORK_COPY = "Copied from Aevum testnet when the fork started. Spending it here doesn't touch the real testnet.";
-
-export default function SetupPage() {
-  const { net, select } = useNetwork();
-  const appChain = net.chain;
-  const chainMode = net.key;
-  const checkoutAddress = net.checkout;
-  const { address, isConnected, chainId, connector } = useAccount();
-  const onChain = isConnected && chainId === appChain.id;
-  const token = useToken();
-
-  const gas = useBalance({ address, chainId: appChain.id, query: { enabled: onChain } });
-  const tokenBal = useReadContract({
-    address: token.address,
-    abi: erc20Abi,
-    functionName: "balanceOf",
+  const pots = useReadContract({
+    address: net.factory,
+    abi: potFactoryAbi,
+    functionName: "potsOf",
     args: address ? [address] : undefined,
-    chainId: appChain.id,
-    query: { enabled: onChain && Boolean(token.address) },
+    chainId: net.chain.id,
+    query: { enabled: Boolean(net.factory && address), refetchInterval: 8000 },
   });
-  const code = useBytecode({ address: checkoutAddress, chainId: appChain.id, query: { enabled: Boolean(checkoutAddress) } });
-
-  // Wallets don't list tokens on custom networks by themselves. This asks the wallet to show it
-  // on the network it is on now (the app's network, since the button only shows when onChain).
-  const { watchAsset } = useWatchAsset();
-  const addToken =
-    onChain && token.address
-      ? {
-          label: `Add ${token.symbol} to wallet`,
-          onClick: () =>
-            watchAsset({ type: "ERC20", options: { address: token.address!, symbol: token.symbol, decimals: token.decimals } }),
-        }
-      : undefined;
-
-  const gasValue = gas.data?.value;
-  const tokenValue = tokenBal.data;
-
-  const checks: Check[] = [
-    isConnected
-      ? { title: "Wallet connected", status: "ok", value: short(address ?? ""), detail: `${connector?.name ?? "Wallet"} is connected.` }
-      : { title: "Wallet connected", status: "bad", value: "not connected", detail: "Connect MetaMask, Rabby or any browser wallet with the button at the top right." },
-    !isConnected
-      ? { title: "Network", status: "idle", value: "—", detail: `Needs ${appChain.name} (${appChain.id}).` }
-      : onChain
-        ? { title: "Network", status: "ok", value: `chain ${appChain.id}`, detail: `Connected to ${appChain.rpcUrls.default.http[0]}.` }
-        : {
-            title: "Network",
-            status: "bad",
-            value: `chain ${chainId}`,
-            detail: `Switch to ${appChain.name} (${appChain.id}). Your wallet will offer to add it.`,
-            action: { label: "Switch network", onClick: () => select(net.key) },
-          },
-    !onChain || gasValue === undefined
-      ? { title: `Gas (${appChain.nativeCurrency.symbol})`, status: "idle", value: "—", detail: "Pays for transactions. Gasless checkout doesn't need it." }
-      : gasValue > 0n
-        ? { title: `Gas (${appChain.nativeCurrency.symbol})`, status: "ok", value: `${Number(formatEther(gasValue)).toFixed(4)} ${appChain.nativeCurrency.symbol}`, detail: chainMode === "fork" ? FORK_COPY : "1 tQDAY covers hundreds of contract calls at 1 gwei." }
-        : chainMode === "aevum"
-          ? { title: "Gas (tQDAY)", status: "warn", value: "0 tQDAY", detail: DISCORD_FAUCET, action: { label: "Open web faucet", href: links.faucetWeb } }
-          : { title: "Gas", status: "warn", value: "0", detail: chainMode === "fork" ? "Give yourself tQDAY and tUSD8 with `make deal TO=<address>`." : "Import one of anvil's default accounts into your wallet (local chain only)." },
-    !onChain || tokenValue === undefined
-      ? { title: `${token.symbol} balance`, status: "idle", value: "—", detail: "The stablecoin the checkout uses (6 decimals)." }
-      : tokenValue > 0n
-        ? { title: `${token.symbol} balance`, status: "ok", value: `${formatUnits(tokenValue, token.decimals)} ${token.symbol}`, detail: chainMode === "fork" ? "Ready to pay. Also copied from Aevum testnet." : "Ready to pay.", action: addToken }
-        : chainMode === "aevum"
-          ? { title: "tUSD8 balance", status: "warn", value: "0 tUSD8", detail: DISCORD_FAUCET, action: addToken }
-          : { title: `${token.symbol} balance`, status: "warn", value: "0", detail: chainMode === "fork" ? "On a fork, give yourself tUSD8 with `make deal TO=<address>`." : "MockUSD8 lets anyone mint: `make mint TO=<address>`.", action: addToken },
-    !checkoutAddress
-      ? { title: "Checkout contract", status: "warn", value: "not set", detail: chainMode === "aevum" ? "Deploy it with `make deploy-aevum`, then set NEXT_PUBLIC_CHECKOUT_AEVUM in web/.env.local." : chainMode === "fork" ? "Deploy it with `make deploy-fork`, then set NEXT_PUBLIC_CHECKOUT_FORK in web/.env.local." : "Deploy it with `make deploy-local`, then set NEXT_PUBLIC_CHECKOUT_LOCAL in web/.env.local." }
-      : code.isLoading
-        ? { title: "Checkout contract", status: "idle", value: short(checkoutAddress), detail: "Looking it up…" }
-        : code.data && code.data !== "0x"
-          ? { title: "Checkout contract", status: "ok", value: short(checkoutAddress), detail: "Deployed and reachable." }
-          : { title: "Checkout contract", status: "bad", value: short(checkoutAddress), detail: `No contract at this address on ${appChain.name}. Check the address in web/.env.local.` },
-  ];
-
-  const passed = checks.filter((c) => c.status === "ok").length;
-  const left = checks.length - passed;
+  const list = ((pots.data ?? []) as Address[]).slice().reverse();
 
   return (
     <main className="shell">
-      <section className="page-head">
-        <div>
-          <p className="eyebrow">Step 0 · Before you build</p>
-          <h1>Is your setup ready for Aevum?</h1>
-          <p className="lede">We check your wallet, network, balances and contract, and tell you exactly what to fix.</p>
-        </div>
-        <div className="score" aria-live="polite">
-          <span className="score-num">
-            {passed}
-            <small> / {checks.length}</small>
-          </span>
-          <span style={{ fontSize: 13, fontWeight: 600, color: left ? "var(--warn)" : "var(--good)" }}>
-            {left ? `${left} item${left > 1 ? "s" : ""} to fix` : "Ready to build"}
-          </span>
+      <section className="hero">
+        <p className="eyebrow">Group wallet · AI agent · Aevum testnet</p>
+        <h1>
+          Pool money with your group.
+          <br />
+          Let an AI agent spend it, <span className="accent-text">only by your rules.</span>
+        </h1>
+        <p className="lede">
+          Friends, clubs and teams put tUSD8 into one pot. Ask the agent in plain words, like &ldquo;pay the museum 12 for our 4 tickets&rdquo;. Small
+          payments to merchants the group approved go out at once. Anything bigger, or to someone new, becomes a proposal the group votes on. The
+          limits live in the smart contract, so the agent can&apos;t talk its way around them.
+        </p>
+        <div className="row" style={{ marginTop: 22, gap: 12 }}>
+          {isConnected ? (
+            <Link className="btn big" href="/new">
+              Create a pot
+            </Link>
+          ) : (
+            <ConnectButton label="Connect wallet to start" />
+          )}
+          <Link className="btn big secondary" href="/how">
+            How the rules are enforced
+          </Link>
         </div>
       </section>
 
-      <section className="grid-2" aria-label="Checks">
-        <div className="card flush">
-          {checks.map((c) => (
-            <div className="check" key={c.title}>
-              <div className={`chip ${c.status}`}>
-                {c.status === "ok" ? <CheckIcon /> : c.status === "bad" ? <CrossIcon /> : c.status === "warn" ? <WarnIcon /> : null}
-              </div>
-              <div className="check-body">
-                <div className="check-top">
-                  <span className="check-title">{c.title}</span>
-                  <span className={`check-value ${c.status === "warn" ? "warn" : c.status === "bad" ? "bad" : ""}`}>{c.value}</span>
-                </div>
-                <p className="check-detail">{c.detail}</p>
-                {c.action && (
-                  <div className="check-action">
-                    {c.action.href ? (
-                      <a className="btn small" href={c.action.href} target="_blank" rel="noreferrer">
-                        {c.action.label}
-                      </a>
-                    ) : (
-                      <button type="button" className="btn small" onClick={c.action.onClick}>
-                        {c.action.label}
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-          ))}
+      <section className="trio" aria-label="How it works">
+        <div className="card">
+          <span className="step-num">1</span>
+          <h2>Set the rules together</h2>
+          <p className="sub">Members, how many approvals a decision needs, which merchants are allowed, a per-payment cap, a daily budget and an end date.</p>
         </div>
+        <div className="card">
+          <span className="step-num">2</span>
+          <h2>Ask the agent</h2>
+          <p className="sub">Any member writes a request and signs it. Inside the rules, the agent pays on its own. Outside them, it opens a vote.</p>
+        </div>
+        <div className="card">
+          <span className="step-num">3</span>
+          <h2>Stay in control</h2>
+          <p className="sub">One member can pause the agent at any time. Every payment is on-chain. When the pot closes, what&apos;s left is refunded pro rata.</p>
+        </div>
+      </section>
 
-        <div className="stack">
-          <div className="card">
-            <h2>Network details</h2>
-            <p className="sub">
-              Already set in <code>packages/aevum/src/chain.ts</code>.
-              {chainMode === "fork" && " Balances start as a copy of Aevum testnet; what you spend here stays on your machine."}
-            </p>
-            <dl className="kv">
-              <dt>Name</dt>
-              <dd>{appChain.name}</dd>
-              <dt>Chain ID</dt>
-              <dd>{appChain.id}</dd>
-              <dt>RPC</dt>
-              <dd>{appChain.rpcUrls.default.http[0]}</dd>
-              <dt>Explorer</dt>
-              <dd>{net.hasExplorer ? links.explorer.replace("https://", "") : "none (local chain)"}</dd>
-              <dt>tUSD8</dt>
-              <dd>{chainMode === "local" ? "MockUSD8 (local)" : `${short(TUSD8_ADDRESS)} · 6 dec`}</dd>
-              <dt>EVM</dt>
-              <dd>shanghai</dd>
-            </dl>
-            {isConnected && !onChain && (
-              <button type="button" className="btn secondary block" style={{ marginTop: 16 }} onClick={() => select(net.key)}>
-                Add {appChain.name} to wallet
-              </button>
+      {isConnected && <SetupStrip onChain={onChain} />}
+
+      {isConnected && (
+        <section className="stack">
+          <div className="section-head">
+            <h2>Your pots</h2>
+            {list.length > 0 && (
+              <Link className="btn small secondary" href="/new">
+                New pot
+              </Link>
             )}
           </div>
-
-          <div className="card info">
-            <h2>Known gotchas</h2>
-            <ul>
-              <li>
-                Compile with <code>evm_version = &quot;shanghai&quot;</code>. Cancun builds deploy, then fail with <em>invalid opcode: MCOPY</em>.
-              </li>
-              <li>
-                <code>eth_getLogs</code> accepts at most 1,000 blocks per call. Use <code>getLogsChunked</code> from the kit.
-              </li>
-              <li>No WebSocket RPC. Poll over HTTPS.</li>
-              <li>Contract verification on the explorer isn&apos;t available yet. Link your repo and deployment in your submission instead.</li>
-              <li>
-                Judging counts activity <strong>on Aevum</strong>. Payments that settle only on another chain don&apos;t count.
-              </li>
-            </ul>
-          </div>
-        </div>
-      </section>
+          {!net.factory ? (
+            <div className="notice warn">
+              <strong>No PotFactory on {net.label} yet.</strong>
+              <span>Deploy it (see the README), then set NEXT_PUBLIC_FACTORY_{net.key.toUpperCase()} in web/.env.local.</span>
+            </div>
+          ) : pots.isLoading ? (
+            <div className="card empty">Looking for your pots…</div>
+          ) : list.length === 0 ? (
+            <div className="card empty">
+              <p>You&apos;re not in any pot yet.</p>
+              <p className="fine" style={{ marginTop: 6 }}>
+                Create one and add your friends&apos; wallet addresses, or ask a friend to add yours.
+              </p>
+            </div>
+          ) : (
+            <PotList pots={list} />
+          )}
+        </section>
+      )}
     </main>
+  );
+}
+
+function PotList({ pots }: { pots: Address[] }) {
+  const { net } = useNetwork();
+  const fields = ["name", "balance", "members", "paused", "closed", "endsAt"] as const;
+  const q = useReadContracts({
+    contracts: pots.flatMap((p) => fields.map((functionName) => ({ address: p, abi: potAbi, functionName, chainId: net.chain.id }))),
+    query: { refetchInterval: 8000 },
+  });
+  return (
+    <div className="pot-grid">
+      {pots.map((p, i) => {
+        const r = (k: number) => q.data?.[i * fields.length + k]?.result;
+        const paused = r(3) as boolean | undefined;
+        const closed = r(4) as boolean | undefined;
+        return (
+          <Link key={p} href={`/pot/${p}`} className="card pot-card">
+            <div className="pot-card-top">
+              <h3>{(r(0) as string) ?? "…"}</h3>
+              {closed ? <span className="status-pill">Closed</span> : paused ? <span className="status-pill warn">Paused</span> : <span className="status-pill good">Active</span>}
+            </div>
+            <div className="pot-card-amount">{money(r(1) as bigint | undefined)}</div>
+            <p className="fine">
+              {((r(2) as Address[] | undefined) ?? []).length} members · {r(5) ? timeLeft(r(5) as bigint) : "…"}
+            </p>
+          </Link>
+        );
+      })}
+    </div>
+  );
+}
+
+function SetupStrip({ onChain }: { onChain: boolean }) {
+  const { net, select } = useNetwork();
+  const { address } = useAccount();
+  const gas = useBalance({ address, chainId: net.chain.id, query: { enabled: onChain, refetchInterval: 10000 } });
+  const tusd = useTokenBalance(onChain ? address : undefined);
+  const lowGas = onChain && gas.data && gas.data.value === 0n;
+  const noToken = onChain && tusd.data === 0n;
+  if (!onChain) {
+    return (
+      <div className="notice warn">
+        <div className="row-between">
+          <span>
+            Your wallet is on another network. PotPilot runs on <strong>{net.chain.name}</strong>.
+          </span>
+          <button className="btn small warn" onClick={() => select(net.key)}>
+            Switch network
+          </button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="setup-strip">
+      <span className="pill">
+        <span className={`dot ${lowGas ? "bad" : ""}`} /> {gas.data ? `${Number(formatEther(gas.data.value)).toFixed(3)} ${net.chain.nativeCurrency.symbol}` : "…"} for gas
+      </span>
+      <span className="pill">
+        <span className={`dot ${noToken ? "bad" : ""}`} /> {money(tusd.data as bigint | undefined)} in your wallet
+      </span>
+      {(lowGas || noToken) &&
+        (net.key === "aevum" ? (
+          <span className="fine">
+            Need test tokens? In the QDay Discord run <code>/faucet</code> with your address (1 tQDAY + 5 tUSD8), or use the{" "}
+            <a href={links.faucetWeb} target="_blank" rel="noreferrer">
+              web faucet
+            </a>
+            .
+          </span>
+        ) : (
+          <span className="fine">On the local fork, fund yourself with the deal script in the README.</span>
+        ))}
+    </div>
   );
 }

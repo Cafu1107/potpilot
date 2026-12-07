@@ -1,0 +1,699 @@
+"use client";
+
+import { authorizationWindow, checkoutTypedData, erc20Abi, txUrl } from "@aevum-kit/aevum";
+import { useQuery } from "@tanstack/react-query";
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import { useState } from "react";
+import { getAddress, isAddress, parseUnits, type Address, type Hash } from "viem";
+import { useAccount, useReadContract, useSignMessage, useSignTypedData, useWriteContract } from "wagmi";
+import { KINDS, useActivity, useMemberStats, useMerchantFlags, usePot, useProposals, type ActivityItem, type ProposalView } from "@/components/usePot";
+import { useToken, useTokenBalance } from "@/components/useToken";
+import { useTx, type TxState } from "@/components/useTx";
+import { potAbi } from "@/lib/abi";
+import { agentRequestMessage, MAX_REQUEST_CHARS } from "@/lib/agentMessage";
+import { explain } from "@/lib/errors";
+import { DECIMALS, money, sameAddress, short, timeLeft, when, who } from "@/lib/format";
+import { directory, merchantName } from "@/lib/merchants";
+import { useNetwork, } from "@/lib/network";
+
+type Pot = NonNullable<ReturnType<typeof usePot>["data"]>;
+
+export default function PotPage() {
+  const params = useParams<{ address: string }>();
+  const raw = params.address;
+  const pot = raw && isAddress(raw) ? (getAddress(raw) as Address) : undefined;
+  const { net } = useNetwork();
+  const { address: me } = useAccount();
+  const p = usePot(pot);
+
+  if (!pot) return <Shell><div className="notice bad">That isn&apos;t a pot address.</div></Shell>;
+  if (p.notFound) return <Shell><div className="notice bad">No pot at {short(pot)} on {net.label}. Check the network in the header.</div></Shell>;
+  if (!p.data) return <Shell><div className="card empty">Loading the pot…</div></Shell>;
+
+  const d = p.data;
+  const isMember = Boolean(me && d.members.some((m) => sameAddress(m, me)));
+  const now = Math.floor(Date.now() / 1000);
+  const ended = now >= Number(d.endsAt);
+  const agentLive = d.agent !== "0x0000000000000000000000000000000000000000" && !d.paused && !d.closed && now < Number(d.agentExpiry) && !ended;
+
+  return (
+    <Shell>
+      <section className="page-head">
+        <div>
+          <p className="eyebrow">
+            <Link href="/">My pots</Link> / {short(pot)}
+          </p>
+          <h1>{d.name}</h1>
+          <div className="row" style={{ gap: 8, marginTop: 14 }}>
+            {d.closed ? (
+              <span className="status-pill">Closed</span>
+            ) : d.paused ? (
+              <span className="status-pill warn">Paused by a member</span>
+            ) : (
+              <span className="status-pill good">Active</span>
+            )}
+            <span className="pill">{timeLeft(d.endsAt)}</span>
+            <span className="pill">
+              <span className={`dot ${agentLive ? "" : "bad"}`} /> Agent {agentLive ? `on · ${timeLeft(d.agentExpiry).replace(" left", "")}` : "off"}
+            </span>
+            {!isMember && me && <span className="pill">You&apos;re viewing (not a member)</span>}
+          </div>
+        </div>
+        <div className="score">
+          <span className="fine">In the pot</span>
+          <span className="score-num">{money(d.balance, "")}</span>
+          <span className="fine">tUSD8</span>
+        </div>
+      </section>
+
+      <div className="pot-layout">
+        <div className="stack">
+          {!d.closed && <AskAgent pot={pot} d={d} isMember={isMember} agentLive={agentLive} />}
+          <Proposals pot={pot} d={d} isMember={isMember} />
+          {isMember && !d.closed && <ProposeForm pot={pot} d={d} />}
+          <Activity pot={pot} />
+        </div>
+        <div className="stack">
+          {d.closed ? <Refund pot={pot} d={d} /> : isMember && <Deposit pot={pot} />}
+          <Rules pot={pot} d={d} isMember={isMember} ended={ended} />
+          <Members pot={pot} d={d} />
+        </div>
+      </div>
+    </Shell>
+  );
+}
+
+function Shell({ children }: { children: React.ReactNode }) {
+  return <main className="shell">{children}</main>;
+}
+
+function TxLine({ state, hash }: { state: TxState; hash?: Hash }) {
+  const { net } = useNetwork();
+  if (state.status === "idle") return null;
+  if (state.status === "busy") return <div className="notice">{state.label}</div>;
+  if (state.status === "error") return <div className="notice bad">{state.error}</div>;
+  const h = hash ?? state.hash;
+  return (
+    <div className="notice good">
+      <span>{state.label}</span>
+      {h && net.hasExplorer && (
+        <a href={txUrl(h)} target="_blank" rel="noreferrer" className="fine">
+          View transaction ↗
+        </a>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- ask the agent
+
+type AgentReply = { outcome: "paid" | "proposed" | "none" | "duplicate"; message: string; hash?: Hash; by?: "claude" | "rules" } | { error: string };
+
+const EXAMPLES = ["Pay the museum 12 for our 4 tickets", "Pizza for everyone, 18 tUSD8", "Metro cards, 6", "Müzeye 30 öde"];
+
+function AskAgent({ pot, d, isMember, agentLive }: { pot: Address; d: Pot; isMember: boolean; agentLive: boolean }) {
+  const { net } = useNetwork();
+  const { address: me } = useAccount();
+  const { signMessageAsync } = useSignMessage();
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [replies, setReplies] = useState<{ q: string; a: AgentReply }[]>([]);
+  const info = useQuery({
+    queryKey: ["agent-info", net.chain.id],
+    queryFn: async () => (await (await fetch(`/api/agent?chainId=${net.chain.id}`)).json()) as { enabled: boolean; agent: Address | null; llm: boolean },
+  });
+  const ours = info.data?.agent && sameAddress(info.data.agent, d.agent);
+
+  async function ask(q: string) {
+    if (!me || !q.trim()) return;
+    setBusy("Sign the request in your wallet (free, no gas)…");
+    try {
+      const issuedAt = Math.floor(Date.now() / 1000);
+      const req = { pot, chainId: net.chain.id, text: q.trim(), issuedAt };
+      const signature = await signMessageAsync({ message: agentRequestMessage(req) });
+      setBusy("The agent is checking the pot's rules…");
+      const res = await fetch("/api/agent", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...req, from: me, signature }),
+      });
+      const a = (await res.json()) as AgentReply;
+      setReplies((r) => [{ q: q.trim(), a }, ...r].slice(0, 6));
+      if (!("error" in a)) setText("");
+    } catch (e) {
+      setReplies((r) => [{ q: q.trim(), a: { error: explain(e) } }, ...r].slice(0, 6));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <div className="card agent-card">
+      <div className="section-head">
+        <h2>Ask the agent</h2>
+        {info.data && <span className="fine">{info.data.llm ? "Reads requests with Claude" : "Rule-based reader"}</span>}
+      </div>
+      <p className="sub">
+        Up to {money(d.perTxCap)} per payment and {money(d.remainingToday)} more today, only to allowed merchants. Bigger or new? It opens a vote instead.
+      </p>
+      {!isMember ? (
+        <p className="fine">Only members can ask this pot&apos;s agent.</p>
+      ) : !agentLive ? (
+        <p className="fine">The agent is off (paused, expired or not set). Members can still propose payments below.</p>
+      ) : !ours ? (
+        <p className="fine">This pot&apos;s agent ({short(d.agent)}) isn&apos;t the one this app runs.</p>
+      ) : (
+        <>
+          <form
+            className="ask"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void ask(text);
+            }}
+          >
+            <textarea
+              className="field"
+              rows={2}
+              maxLength={MAX_REQUEST_CHARS}
+              placeholder="e.g. Pay the museum 12 for our 4 tickets"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  void ask(text);
+                }
+              }}
+            />
+            <button className="btn" disabled={Boolean(busy) || !text.trim()}>
+              Send
+            </button>
+          </form>
+          <div className="chips">
+            {EXAMPLES.map((x) => (
+              <button key={x} type="button" className="chip-btn" onClick={() => setText(x)}>
+                {x}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+      {busy && <div className="notice">{busy}</div>}
+      {replies.map((r, i) => (
+        <div key={i} className="reply">
+          <p className="reply-q">“{r.q}”</p>
+          {"error" in r.a ? (
+            <div className="notice bad">{r.a.error}</div>
+          ) : (
+            <div className={`notice ${r.a.outcome === "paid" ? "good" : r.a.outcome === "proposed" ? "warn" : ""}`}>
+              <strong>{r.a.outcome === "paid" ? "Paid" : r.a.outcome === "proposed" ? "Sent to the group for a vote" : r.a.outcome === "duplicate" ? "Already done" : "Nothing sent"}</strong>
+              <span>{r.a.message}</span>
+              {r.a.hash && net.hasExplorer && (
+                <a className="fine" href={txUrl(r.a.hash)} target="_blank" rel="noreferrer">
+                  View transaction ↗
+                </a>
+              )}
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- proposals
+
+function describe(p: ProposalView): string {
+  switch (p.kind) {
+    case 0:
+      return `Pay ${money(p.amount)} to ${who(p.target)}`;
+    case 1:
+      return `Set limits: ${money(p.amount)} per payment, ${money(p.amount2)} per day`;
+    case 2:
+      return `${p.amount ? "Allow" : "Remove"} merchant ${who(p.target)}`;
+    case 3:
+      return p.target === "0x0000000000000000000000000000000000000000" ? "Remove the agent" : `Set agent ${short(p.target)} until ${when(p.amount)}`;
+    case 4:
+      return "Unpause the agent";
+    default:
+      return "Close the pot early and refund everyone";
+  }
+}
+
+function Proposals({ pot, d, isMember }: { pot: Address; d: Pot; isMember: boolean }) {
+  const { net } = useNetwork();
+  const { address: me } = useAccount();
+  const { writeContractAsync } = useWriteContract();
+  const props = useProposals(pot, d.proposalCount, me);
+  const tx = useTx();
+  const now = Math.floor(Date.now() / 1000);
+  const open = props.list.filter((p) => !p.executed && !p.cancelled && now < Number(p.expiresAt));
+  const past = props.list.filter((p) => !open.includes(p)).slice(0, 5);
+
+  const act = (fn: "approve" | "cancel", id: number) =>
+    tx.run(
+      [{ label: fn === "approve" ? "Approve" : "Cancel", send: () => writeContractAsync({ address: pot, abi: potAbi, functionName: fn, args: [BigInt(id)], chainId: net.chain.id, type: "legacy" }) }],
+      fn === "approve" ? "Approved. If that was the last approval needed, it already ran." : "Proposal cancelled.",
+      () => void props.refetch(),
+    );
+
+  return (
+    <div className="card">
+      <div className="section-head">
+        <h2>Group decisions</h2>
+        <span className="fine">
+          {d.threshold} approval{d.threshold === 1 ? "" : "s"} needed · open 3 days
+        </span>
+      </div>
+      {open.length === 0 && <p className="fine" style={{ marginTop: 10 }}>Nothing waiting for a vote.</p>}
+      <div className="proposals">
+        {open.map((p) => (
+          <div key={p.id} className="proposal">
+            <div className="proposal-main">
+              <strong>{describe(p)}</strong>
+              {p.memo && <span className="fine">“{p.memo}”</span>}
+              <span className="fine">
+                #{p.id} by {sameAddress(p.proposer, d.agent) ? "the agent" : who(p.proposer, me)} · {timeLeft(p.expiresAt)}
+              </span>
+            </div>
+            <div className="proposal-votes">
+              <span className="votes">
+                {p.approvals}/{d.threshold}
+              </span>
+              {isMember && !p.iApproved && (
+                <button className="btn small" disabled={tx.busy} onClick={() => void act("approve", p.id)}>
+                  Approve
+                </button>
+              )}
+              {isMember && p.iApproved && <span className="fine">You approved</span>}
+              {me && sameAddress(p.proposer, me) && (
+                <button className="btn small ghost" disabled={tx.busy} onClick={() => void act("cancel", p.id)}>
+                  Cancel
+                </button>
+              )}
+            </div>
+          </div>
+        ))}
+        {past.map((p) => (
+          <div key={p.id} className="proposal past">
+            <div className="proposal-main">
+              <span>{describe(p)}</span>
+              <span className="fine">
+                #{p.id} · {p.executed ? "done" : p.cancelled ? "cancelled" : "expired"}
+              </span>
+            </div>
+          </div>
+        ))}
+      </div>
+      <TxLine state={tx.state} />
+    </div>
+  );
+}
+
+function ProposeForm({ pot, d }: { pot: Address; d: Pot }) {
+  const { net } = useNetwork();
+  const { writeContractAsync } = useWriteContract();
+  const tx = useTx();
+  const [kind, setKind] = useState<0 | 1 | 2 | 4 | 5>(0);
+  const [target, setTarget] = useState<string>(directory[0]!.address);
+  const [amount, setAmount] = useState("");
+  const [amount2, setAmount2] = useState("");
+  const [allow, setAllow] = useState(true);
+  const [memo, setMemo] = useState("");
+
+  async function submit() {
+    let args: readonly [number, Address, bigint, bigint, string];
+    try {
+      const zero = "0x0000000000000000000000000000000000000000" as Address;
+      if (kind === 0 || kind === 2) {
+        if (!isAddress(target)) throw new Error("Pick a merchant or paste an address.");
+      }
+      args =
+        kind === 0
+          ? [0, target as Address, parseUnits(amount || "0", DECIMALS), 0n, memo]
+          : kind === 1
+            ? [1, zero, parseUnits(amount || "0", DECIMALS), parseUnits(amount2 || "0", DECIMALS), memo]
+            : kind === 2
+              ? [2, target as Address, allow ? 1n : 0n, 0n, memo]
+              : [kind, zero, 0n, 0n, memo];
+    } catch (e) {
+      tx.setState({ status: "error", error: e instanceof Error ? e.message : "Check the fields." });
+      return;
+    }
+    await tx.run(
+      [{ label: "Propose", send: () => writeContractAsync({ address: pot, abi: potAbi, functionName: "propose", args, chainId: net.chain.id, type: "legacy" }) }],
+      d.threshold === 1 ? "Done. With a 1-approval rule it ran at once." : "Proposed, with your approval counted. Others can approve it now.",
+    );
+  }
+
+  const merchantOptions = [...directory.map((m) => ({ address: m.address, name: m.name })), ...d.merchantsEver.filter((m) => !merchantName(m)).map((m) => ({ address: m, name: short(m) }))];
+
+  return (
+    <details className="card">
+      <summary>
+        <h2 style={{ display: "inline" }}>Propose something to the group</h2>
+      </summary>
+      <div className="form" style={{ marginTop: 14 }}>
+        <label>
+          <span>What</span>
+          <select className="field" value={kind} onChange={(e) => setKind(Number(e.target.value) as typeof kind)}>
+            <option value={0}>Pay someone</option>
+            <option value={1}>Change the agent&apos;s limits</option>
+            <option value={2}>Allow or remove a merchant</option>
+            {d.paused && <option value={4}>Unpause the agent</option>}
+            <option value={5}>Close the pot early</option>
+          </select>
+        </label>
+        {(kind === 0 || kind === 2) && (
+          <label>
+            <span>{kind === 0 ? "To" : "Merchant"}</span>
+            <select className="field" value={merchantOptions.some((m) => sameAddress(m.address, target)) ? target : "custom"} onChange={(e) => setTarget(e.target.value === "custom" ? "" : e.target.value)}>
+              {merchantOptions.map((m) => (
+                <option key={m.address} value={m.address}>
+                  {m.name}
+                </option>
+              ))}
+              <option value="custom">Another address…</option>
+            </select>
+            {!merchantOptions.some((m) => sameAddress(m.address, target)) && (
+              <input className="field" placeholder="0x…" value={target} onChange={(e) => setTarget(e.target.value.trim())} style={{ marginTop: 8 }} />
+            )}
+          </label>
+        )}
+        {kind === 0 && (
+          <label>
+            <span>Amount (tUSD8)</span>
+            <input className="field" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+          </label>
+        )}
+        {kind === 1 && (
+          <div className="two">
+            <label>
+              <span>Max per payment</span>
+              <input className="field" inputMode="decimal" placeholder={money(d.perTxCap, "")} value={amount} onChange={(e) => setAmount(e.target.value)} />
+            </label>
+            <label>
+              <span>Per day</span>
+              <input className="field" inputMode="decimal" placeholder={money(d.dailyCap, "")} value={amount2} onChange={(e) => setAmount2(e.target.value)} />
+            </label>
+          </div>
+        )}
+        {kind === 2 && (
+          <label className="toggle">
+            <input type="checkbox" checked={allow} onChange={(e) => setAllow(e.target.checked)} />
+            <span>{allow ? "Allow the agent to pay it" : "Remove it from the list"}</span>
+          </label>
+        )}
+        <label>
+          <span>Note for the group (optional)</span>
+          <input className="field" maxLength={140} value={memo} onChange={(e) => setMemo(e.target.value)} />
+        </label>
+        <button className="btn" disabled={tx.busy} onClick={() => void submit()}>
+          Propose
+        </button>
+        <TxLine state={tx.state} />
+      </div>
+    </details>
+  );
+}
+
+// ---------------------------------------------------------------- money in
+
+function Deposit({ pot }: { pot: Address }) {
+  const { net } = useNetwork();
+  const { address: me } = useAccount();
+  const token = useToken();
+  const bal = useTokenBalance(me);
+  const { writeContractAsync } = useWriteContract();
+  const { signTypedDataAsync } = useSignTypedData();
+  const tx = useTx();
+  const [amount, setAmount] = useState("5");
+  const relay = useQuery({
+    queryKey: ["relay-info", net.chain.id],
+    queryFn: async () => (await (await fetch(`/api/relay?chainId=${net.chain.id}`)).json()) as { enabled: boolean },
+  });
+  const nonce = useReadContract({ address: pot, abi: potAbi, functionName: "depositAuthNonce", args: me ? [me] : undefined, chainId: net.chain.id, query: { enabled: Boolean(me) } });
+  const allowance = useReadContract({
+    address: token.address,
+    abi: erc20Abi,
+    functionName: "allowance",
+    args: me ? [me, pot] : undefined,
+    chainId: net.chain.id,
+    query: { enabled: Boolean(me && token.address) },
+  });
+
+  let units = 0n;
+  try {
+    units = parseUnits(amount || "0", DECIMALS);
+  } catch {
+    units = 0n;
+  }
+  const tooMuch = bal.data !== undefined && units > (bal.data as bigint);
+
+  async function standard() {
+    const steps: { label: string; send: () => Promise<Hash> }[] = [];
+    if ((allowance.data ?? 0n) < units) {
+      steps.push({ label: "Approve tUSD8", send: () => writeContractAsync({ address: token.address!, abi: erc20Abi, functionName: "approve", args: [pot, units], chainId: net.chain.id, type: "legacy" }) });
+    }
+    steps.push({ label: "Deposit", send: () => writeContractAsync({ address: pot, abi: potAbi, functionName: "deposit", args: [units], chainId: net.chain.id, type: "legacy" }) });
+    await tx.run(steps, `Deposited ${amount} tUSD8.`, () => {
+      void allowance.refetch();
+      void bal.refetch();
+    });
+  }
+
+  async function gasless() {
+    if (!me || !token.address || !nonce.data) return;
+    tx.setState({ status: "busy", label: "Sign the deposit in your wallet (no gas)…" });
+    try {
+      const { validAfter, validBefore } = authorizationWindow(600);
+      const signature = await signTypedDataAsync(
+        checkoutTypedData(net.chain.id, token.address, { from: me, to: pot, value: units, validAfter, validBefore, nonce: nonce.data }),
+      );
+      tx.setState({ status: "busy", label: "Relaying your deposit…" });
+      const res = await fetch("/api/relay", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ chainId: net.chain.id, pot, from: me, amount: units.toString(), validAfter: validAfter.toString(), validBefore: validBefore.toString(), signature }),
+      });
+      const j = (await res.json()) as { hash?: Hash; error?: string };
+      if (!j.hash) throw new Error(j.error ?? "The relayer refused the deposit.");
+      tx.setState({ status: "done", label: `Deposited ${amount} tUSD8 without paying gas.`, hash: j.hash });
+      setTimeout(() => {
+        void nonce.refetch();
+        void bal.refetch();
+      }, 3000);
+    } catch (e) {
+      tx.setState({ status: "error", error: e instanceof Error && !("shortMessage" in e) ? e.message : explain(e) });
+    }
+  }
+
+  return (
+    <div className="card form">
+      <h2>Add money</h2>
+      <p className="sub">You have {money(bal.data as bigint | undefined)}. What you put in decides your share of any refund.</p>
+      <label>
+        <span>Amount (tUSD8)</span>
+        <input className="field" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+      </label>
+      {tooMuch && <div className="notice warn">That&apos;s more than you have.</div>}
+      <div className="two">
+        <button className="btn" disabled={tx.busy || units === 0n || tooMuch} onClick={() => void standard()}>
+          Deposit
+        </button>
+        <button className="btn secondary" disabled={tx.busy || units === 0n || tooMuch || !relay.data?.enabled} onClick={() => void gasless()} title={relay.data?.enabled ? "Sign only; the app pays the gas" : "Gasless deposits are off on this network"}>
+          Gasless deposit
+        </button>
+      </div>
+      <TxLine state={tx.state} />
+    </div>
+  );
+}
+
+function Refund({ pot, d }: { pot: Address; d: Pot }) {
+  const { net } = useNetwork();
+  const { address: me } = useAccount();
+  const { writeContractAsync } = useWriteContract();
+  const tx = useTx();
+  const r = useReadContract({ address: pot, abi: potAbi, functionName: "refundOf", args: me ? [me] : undefined, chainId: net.chain.id, query: { enabled: Boolean(me), refetchInterval: 8000 } });
+  return (
+    <div className="card form">
+      <h2>Refund</h2>
+      <p className="sub">The pot is closed. {money(d.refundPool)} was left and is shared in proportion to what each member put in.</p>
+      <div className="total">{money(r.data as bigint | undefined)}</div>
+      <button
+        className="btn"
+        disabled={tx.busy || !r.data}
+        onClick={() =>
+          void tx.run([{ label: "Claim refund", send: () => writeContractAsync({ address: pot, abi: potAbi, functionName: "claimRefund", chainId: net.chain.id, type: "legacy" }) }], "Refund sent to your wallet.", () => void r.refetch())
+        }
+      >
+        {r.data ? "Claim my refund" : "Nothing to claim"}
+      </button>
+      <TxLine state={tx.state} />
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- rules & members
+
+function Rules({ pot, d, isMember, ended }: { pot: Address; d: Pot; isMember: boolean; ended: boolean }) {
+  const { net } = useNetwork();
+  const { writeContractAsync } = useWriteContract();
+  const tx = useTx();
+  const flags = useMerchantFlags(pot, d.merchantsEver);
+  const allowed = d.merchantsEver.filter((_, i) => flags.data?.[i]?.result === true);
+  const used = d.dailyCap > 0n ? Number(((d.dailyCap - d.remainingToday) * 100n) / d.dailyCap) : 0;
+
+  return (
+    <div className="card">
+      <div className="section-head">
+        <h2>Rules (on-chain)</h2>
+        {isMember && !d.closed && !d.paused && (
+          <button
+            className="btn small warn"
+            disabled={tx.busy}
+            title="Stops the agent at once. Unpausing needs a group vote."
+            onClick={() =>
+              void tx.run([{ label: "Pause", send: () => writeContractAsync({ address: pot, abi: potAbi, functionName: "pause", chainId: net.chain.id, type: "legacy" }) }], "Paused. The agent can't pay or propose until the group votes to unpause.")
+            }
+          >
+            Pause agent
+          </button>
+        )}
+      </div>
+      <dl className="kv" style={{ marginTop: 14 }}>
+        <dt>Per payment</dt>
+        <dd>{money(d.perTxCap)}</dd>
+        <dt>Agent per day</dt>
+        <dd>{money(d.dailyCap)}</dd>
+        <dt>Left today</dt>
+        <dd>{money(d.remainingToday)}</dd>
+        <dt>Decisions</dt>
+        <dd>
+          {d.threshold} of {d.members.length} members
+        </dd>
+        <dt>Agent</dt>
+        <dd>{d.agent === "0x0000000000000000000000000000000000000000" ? "none" : `${short(d.agent)} until ${when(d.agentExpiry)}`}</dd>
+        <dt>Ends</dt>
+        <dd>{when(d.endsAt)}</dd>
+      </dl>
+      <div className="progress" style={{ marginTop: 14 }} aria-label="Agent budget used today">
+        <span style={{ width: `${used}%` }} />
+      </div>
+      <p className="fine" style={{ marginTop: 6 }}>
+        {used}% of today&apos;s agent budget used
+      </p>
+      <h3 className="mini">Allowed merchants</h3>
+      <div className="chips">
+        {allowed.length === 0 && <span className="fine">None. Every payment needs a vote.</span>}
+        {allowed.map((m) => (
+          <span key={m} className="pill" title={m}>
+            {who(m)}
+          </span>
+        ))}
+      </div>
+      {ended && !d.closed && (
+        <button
+          className="btn block secondary"
+          style={{ marginTop: 16 }}
+          disabled={tx.busy}
+          onClick={() =>
+            void tx.run([{ label: "Close", send: () => writeContractAsync({ address: pot, abi: potAbi, functionName: "closeAfterEnd", chainId: net.chain.id, type: "legacy" }) }], "Closed. Members can claim their refunds now.")
+          }
+        >
+          The pot has ended: close it and open refunds
+        </button>
+      )}
+      <TxLine state={tx.state} />
+    </div>
+  );
+}
+
+function Members({ pot, d }: { pot: Address; d: Pot }) {
+  const { address: me } = useAccount();
+  const stats = useMemberStats(pot, d.members, me);
+  return (
+    <div className="card">
+      <h2>Members</h2>
+      <div className="lines" style={{ marginTop: 14 }}>
+        {d.members.map((m, i) => {
+          const dep = stats.data?.[i]?.result as bigint | undefined;
+          const share = dep !== undefined && d.totalDeposited > 0n ? Number((dep * 1000n) / d.totalDeposited) / 10 : 0;
+          return (
+            <div key={m} className="line">
+              <span className="mono" title={m}>
+                {who(m, me)}
+              </span>
+              <span className="num">
+                {money(dep)} <span className="fine">· {share}%</span>
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- activity
+
+function Activity({ pot }: { pot: Address }) {
+  const { net } = useNetwork();
+  const { address: me } = useAccount();
+  const a = useActivity(pot, net.deployBlock);
+  const line = (x: ActivityItem) => {
+    switch (x.type) {
+      case "deposit":
+        return (
+          <>
+            <span>
+              <strong>{who(x.who, me)}</strong> added money
+            </span>
+            <span className="num good-text">+{money(x.amount)}</span>
+          </>
+        );
+      case "spent":
+        return (
+          <>
+            <span>
+              {x.byAgent ? <span className="tag agent">agent</span> : <span className="tag">vote</span>} Paid <strong>{who(x.to)}</strong>
+              {x.memo && <span className="fine"> · {x.memo}</span>}
+            </span>
+            <span className="num">−{money(x.amount)}</span>
+          </>
+        );
+      case "paused":
+        return (
+          <span>
+            <strong>{who(x.who, me)}</strong> paused the agent
+          </span>
+        );
+      case "executed":
+        return <span>Group decision #{String(x.id)} ran: {KINDS[x.kind]}</span>;
+    }
+  };
+  return (
+    <div className="card">
+      <div className="section-head">
+        <h2>Activity</h2>
+        <span className="fine">from the contract&apos;s events</span>
+      </div>
+      {a.isLoading && <p className="fine" style={{ marginTop: 10 }}>Reading events…</p>}
+      {a.data?.length === 0 && <p className="fine" style={{ marginTop: 10 }}>Nothing yet.</p>}
+      <div className="activity">
+        {a.data?.slice(0, 25).map((x, i) => (
+          <div key={`${x.tx}-${i}`} className="activity-row">
+            {line(x)}
+            {net.hasExplorer && (
+              <a className="fine" href={txUrl(x.tx)} target="_blank" rel="noreferrer" aria-label="Transaction">
+                ↗
+              </a>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
