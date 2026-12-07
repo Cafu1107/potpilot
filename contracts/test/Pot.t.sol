@@ -1,0 +1,352 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {Test} from "forge-std/Test.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {Pot} from "../src/Pot.sol";
+import {PotFactory} from "../src/PotFactory.sol";
+import {MockUSD8} from "../src/mocks/MockUSD8.sol";
+import {Signing} from "./Signing.sol";
+
+contract PotTest is Test {
+    MockUSD8 token;
+    PotFactory factory;
+    Pot pot;
+
+    address alice;
+    uint256 aliceKey;
+    address bob = makeAddr("bob");
+    address cem = makeAddr("cem");
+    address agent = makeAddr("agent");
+    address museum = makeAddr("museum");
+    address bus = makeAddr("bus");
+    address stranger = makeAddr("stranger");
+
+    uint256 constant PER_TX = 10e6;
+    uint256 constant DAILY = 25e6;
+
+    function setUp() public {
+        vm.warp(1_800_000_000);
+        (alice, aliceKey) = makeAddrAndKey("alice");
+        token = new MockUSD8();
+        factory = new PotFactory(IERC20(address(token)));
+        pot = factory.createPot(_config());
+        address[3] memory ms = [alice, bob, cem];
+        for (uint256 i; i < 3; ++i) {
+            token.mint(ms[i], 100e6);
+            vm.startPrank(ms[i]);
+            token.approve(address(pot), type(uint256).max);
+            pot.deposit(20e6);
+            vm.stopPrank();
+        }
+    }
+
+    function _config() internal view returns (Pot.Config memory c) {
+        address[] memory members = new address[](3);
+        members[0] = alice;
+        members[1] = bob;
+        members[2] = cem;
+        address[] memory merchants = new address[](1);
+        merchants[0] = museum;
+        c = Pot.Config({
+            name: "Cappadocia trip",
+            members: members,
+            threshold: 2,
+            agent: agent,
+            agentExpiry: uint64(block.timestamp + 5 days),
+            perTxCap: PER_TX,
+            dailyCap: DAILY,
+            merchants: merchants,
+            endsAt: uint64(block.timestamp + 7 days)
+        });
+    }
+
+    // ---------- setup and factory ----------
+
+    function test_factory_tracksPotsPerMember() public view {
+        assertEq(factory.potsOf(alice)[0], address(pot));
+        assertEq(factory.potsOf(cem)[0], address(pot));
+        assertEq(factory.potsOf(stranger).length, 0);
+        assertTrue(factory.isPot(address(pot)));
+        assertEq(pot.members().length, 3);
+        assertEq(pot.balance(), 60e6);
+        assertEq(pot.totalDeposited(), 60e6);
+    }
+
+    function test_config_rejectsBadSetups() public {
+        Pot.Config memory c = _config();
+        c.threshold = 4;
+        vm.expectRevert(abi.encodeWithSelector(Pot.BadConfig.selector, "threshold: 1 to members"));
+        factory.createPot(c);
+
+        c = _config();
+        c.perTxCap = DAILY + 1;
+        vm.expectRevert(abi.encodeWithSelector(Pot.BadConfig.selector, "perTxCap above dailyCap"));
+        factory.createPot(c);
+
+        c = _config();
+        c.agent = alice;
+        vm.expectRevert(abi.encodeWithSelector(Pot.BadConfig.selector, "the agent cannot be a member"));
+        factory.createPot(c);
+
+        c = _config();
+        c.agentExpiry = c.endsAt + 1;
+        vm.expectRevert(abi.encodeWithSelector(Pot.BadConfig.selector, "agent expiry after the pot ends"));
+        factory.createPot(c);
+
+        c = _config();
+        c.merchants[0] = bob;
+        vm.expectRevert(abi.encodeWithSelector(Pot.BadConfig.selector, "a member cannot be a merchant"));
+        factory.createPot(c);
+    }
+
+    function test_deposit_onlyMembers() public {
+        token.mint(stranger, 5e6);
+        vm.startPrank(stranger);
+        token.approve(address(pot), 5e6);
+        vm.expectRevert(Pot.NotMember.selector);
+        pot.deposit(5e6);
+        vm.stopPrank();
+    }
+
+    // ---------- gasless deposit ----------
+
+    function test_depositWithAuthorization_relayerSubmits() public {
+        Signing.Auth memory a = Signing.Auth({
+            from: alice,
+            to: address(pot),
+            value: 7e6,
+            validAfter: 0,
+            validBefore: block.timestamp + 600,
+            nonce: pot.depositAuthNonce(alice)
+        });
+        (uint8 v, bytes32 r, bytes32 s) = Signing.signReceive(vm, aliceKey, token.DOMAIN_SEPARATOR(), a);
+        vm.prank(stranger); // the relayer pays the gas
+        pot.depositWithAuthorization(alice, 7e6, 0, a.validBefore, v, r, s);
+        assertEq(pot.deposited(alice), 27e6);
+        assertEq(pot.balance(), 67e6);
+
+        // the same signature cannot be replayed: the expected nonce moved on
+        vm.expectRevert();
+        pot.depositWithAuthorization(alice, 7e6, 0, a.validBefore, v, r, s);
+    }
+
+    // ---------- agent payments ----------
+
+    function test_agentPay_withinRules() public {
+        vm.expectEmit(true, true, false, true, address(pot));
+        emit Pot.Spent(keccak256("req-1"), museum, 8e6, true, "museum tickets");
+        vm.prank(agent);
+        pot.agentPay(keccak256("req-1"), museum, 8e6, "museum tickets");
+        assertEq(token.balanceOf(museum), 8e6);
+        assertEq(pot.agentRemainingToday(), DAILY - 8e6);
+    }
+
+    function test_agentPay_rejectsEverythingOutsideTheRules() public {
+        vm.startPrank(agent);
+        vm.expectRevert(abi.encodeWithSelector(Pot.MerchantNotAllowed.selector, stranger));
+        pot.agentPay(keccak256("a"), stranger, 1e6, "send it all to me");
+
+        vm.expectRevert(abi.encodeWithSelector(Pot.OverPerTxCap.selector, PER_TX + 1, PER_TX));
+        pot.agentPay(keccak256("b"), museum, PER_TX + 1, "");
+
+        pot.agentPay(keccak256("c"), museum, 10e6, "");
+        pot.agentPay(keccak256("d"), museum, 10e6, "");
+        vm.expectRevert(abi.encodeWithSelector(Pot.OverDailyCap.selector, 10e6, 5e6));
+        pot.agentPay(keccak256("e"), museum, 10e6, "");
+
+        vm.expectRevert(abi.encodeWithSelector(Pot.PaymentIdUsed.selector, keccak256("c")));
+        pot.agentPay(keccak256("c"), museum, 1e6, "retry");
+        vm.stopPrank();
+
+        vm.prank(alice);
+        vm.expectRevert(Pot.NotAgent.selector);
+        pot.agentPay(keccak256("f"), museum, 1e6, "");
+    }
+
+    function test_agentPay_dailyCapResetsNextDay() public {
+        vm.startPrank(agent);
+        pot.agentPay(keccak256("a"), museum, 10e6, "");
+        pot.agentPay(keccak256("b"), museum, 10e6, "");
+        vm.warp(block.timestamp + 1 days);
+        assertEq(pot.agentRemainingToday(), DAILY);
+        pot.agentPay(keccak256("c"), museum, 10e6, "");
+        vm.stopPrank();
+    }
+
+    function test_agentPay_stopsAfterExpiry() public {
+        vm.warp(block.timestamp + 5 days);
+        vm.prank(agent);
+        vm.expectRevert(Pot.AgentExpired.selector);
+        pot.agentPay(keccak256("a"), museum, 1e6, "");
+    }
+
+    function test_pause_anyMemberStopsTheAgent_unpauseNeedsTheGroup() public {
+        vm.prank(cem);
+        pot.pause();
+        vm.prank(agent);
+        vm.expectRevert(Pot.PotPaused.selector);
+        pot.agentPay(keccak256("a"), museum, 1e6, "");
+
+        vm.prank(alice);
+        pot.propose(Pot.Kind.Unpause, address(0), 0, 0, "false alarm");
+        assertTrue(pot.paused()); // one approval is not enough
+        vm.prank(bob);
+        pot.approve(0);
+        assertFalse(pot.paused());
+
+        vm.prank(agent);
+        pot.agentPay(keccak256("a"), museum, 1e6, "");
+    }
+
+    // ---------- group proposals ----------
+
+    function test_agentProposes_bigPayment_groupApproves() public {
+        vm.prank(agent);
+        uint256 id = pot.propose(Pot.Kind.Pay, bus, 30e6, 0, "bus for 3 people");
+        Pot.Proposal memory p = pot.proposal(id);
+        assertEq(p.approvals, 0); // the agent's proposal is not an approval
+
+        vm.prank(alice);
+        pot.approve(id);
+        assertEq(token.balanceOf(bus), 0);
+        vm.prank(bob);
+        pot.approve(id);
+        assertEq(token.balanceOf(bus), 30e6);
+        assertTrue(pot.proposal(id).executed);
+    }
+
+    function test_agentCannotProposeRuleChanges() public {
+        vm.prank(agent);
+        vm.expectRevert(Pot.AgentCanOnlyProposePayments.selector);
+        pot.propose(Pot.Kind.SetLimits, address(0), 1_000e6, 1_000e6, "raise my limits");
+    }
+
+    function test_strangerCannotPropose() public {
+        vm.prank(stranger);
+        vm.expectRevert(Pot.NotMemberOrAgent.selector);
+        pot.propose(Pot.Kind.Pay, stranger, 1e6, 0, "");
+    }
+
+    function test_approve_twiceReverts_andExpires() public {
+        vm.prank(alice);
+        uint256 id = pot.propose(Pot.Kind.Pay, bus, 5e6, 0, "");
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(Pot.AlreadyApproved.selector, id));
+        pot.approve(id);
+
+        vm.warp(block.timestamp + 3 days);
+        vm.prank(bob);
+        vm.expectRevert(abi.encodeWithSelector(Pot.ProposalNotOpen.selector, id));
+        pot.approve(id);
+    }
+
+    function test_cancel_onlyProposer() public {
+        vm.prank(alice);
+        uint256 id = pot.propose(Pot.Kind.Pay, bus, 5e6, 0, "");
+        vm.prank(bob);
+        vm.expectRevert(Pot.NotProposer.selector);
+        pot.cancel(id);
+        vm.prank(alice);
+        pot.cancel(id);
+        vm.prank(bob);
+        vm.expectRevert(abi.encodeWithSelector(Pot.ProposalNotOpen.selector, id));
+        pot.approve(id);
+    }
+
+    function test_groupChangesRules() public {
+        vm.prank(alice);
+        uint256 id = pot.propose(Pot.Kind.SetMerchant, bus, 1, 0, "allow the bus company");
+        vm.prank(bob);
+        pot.approve(id);
+        assertTrue(pot.isMerchant(bus));
+
+        vm.prank(alice);
+        id = pot.propose(Pot.Kind.SetLimits, address(0), 15e6, 40e6, "bigger day");
+        vm.prank(cem);
+        pot.approve(id);
+        assertEq(pot.perTxCap(), 15e6);
+        assertEq(pot.dailyCap(), 40e6);
+
+        vm.prank(agent);
+        pot.agentPay(keccak256("bus"), bus, 15e6, "bus");
+        assertEq(token.balanceOf(bus), 15e6);
+
+        address newAgent = makeAddr("newAgent");
+        vm.prank(alice);
+        id = pot.propose(Pot.Kind.SetAgent, newAgent, block.timestamp + 1 days, 0, "rotate key");
+        vm.prank(bob);
+        pot.approve(id);
+        assertEq(pot.agent(), newAgent);
+        vm.prank(agent);
+        vm.expectRevert(Pot.NotAgent.selector);
+        pot.agentPay(keccak256("old"), bus, 1e6, "");
+    }
+
+    function test_paymentProposalFailsIfPotIsShort() public {
+        vm.prank(alice);
+        uint256 id = pot.propose(Pot.Kind.Pay, bus, 100e6, 0, "too much");
+        vm.prank(bob);
+        vm.expectRevert(abi.encodeWithSelector(Pot.InsufficientBalance.selector, 100e6, 60e6));
+        pot.approve(id);
+    }
+
+    // ---------- closing and refunds ----------
+
+    function test_refunds_proportionalToDeposits() public {
+        vm.prank(alice);
+        pot.deposit(20e6); // alice 40, bob 20, cem 20 => 80 in
+        vm.prank(agent);
+        pot.agentPay(keccak256("a"), museum, 8e6, ""); // 72 left
+
+        vm.expectRevert(abi.encodeWithSelector(Pot.BadConfig.selector, "pot has not ended"));
+        pot.closeAfterEnd();
+        vm.warp(block.timestamp + 7 days);
+        pot.closeAfterEnd();
+
+        assertEq(pot.refundOf(alice), 36e6);
+        assertEq(pot.refundOf(bob), 18e6);
+        uint256 before = token.balanceOf(alice);
+        vm.prank(alice);
+        pot.claimRefund();
+        assertEq(token.balanceOf(alice) - before, 36e6);
+        vm.prank(alice);
+        vm.expectRevert(Pot.NothingToRefund.selector);
+        pot.claimRefund();
+
+        vm.prank(agent);
+        vm.expectRevert(Pot.PotClosed.selector);
+        pot.agentPay(keccak256("b"), museum, 1e6, "");
+        vm.prank(bob);
+        vm.expectRevert(Pot.PotClosed.selector);
+        pot.deposit(1e6);
+    }
+
+    function test_closeEarly_byVote() public {
+        vm.prank(alice);
+        uint256 id = pot.propose(Pot.Kind.Close, address(0), 0, 0, "trip cancelled");
+        vm.prank(cem);
+        pot.approve(id);
+        assertTrue(pot.closed());
+        assertEq(pot.refundPool(), 60e6);
+        vm.prank(bob);
+        pot.claimRefund();
+        assertEq(token.balanceOf(bob), 100e6);
+    }
+
+    // ---------- invariants worth fuzzing ----------
+
+    function testFuzz_agentNeverExceedsDailyCap(uint96[6] memory amounts) public {
+        uint256 spent;
+        vm.startPrank(agent);
+        for (uint256 i; i < amounts.length; ++i) {
+            uint256 a = bound(amounts[i], 1, PER_TX);
+            try pot.agentPay(keccak256(abi.encode(i)), museum, a, "") {
+                spent += a;
+            } catch {}
+        }
+        vm.stopPrank();
+        assertLe(spent, DAILY);
+        assertEq(token.balanceOf(museum), spent);
+    }
+}
