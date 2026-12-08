@@ -10,7 +10,7 @@ const geist = Geist({ subsets: ["latin"], variable: "--font-geist", display: "sw
 const geistMono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono", display: "swap" });
 
 export const metadata: Metadata = {
-  title: { default: "PotPilot · a group wallet with an AI agent that can't break the rules", template: "%s · PotPilot" },
+  title: { default: "PotPilot", template: "%s · PotPilot" },
   description: "Pool stablecoins with friends. An AI agent pays inside the limits the group sets on-chain; anything bigger goes to a vote.",
 };
 

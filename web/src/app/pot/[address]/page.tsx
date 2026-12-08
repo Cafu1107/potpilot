@@ -1,13 +1,14 @@
 "use client";
 
 import { Avatar } from "@/components/Avatar";
+import { InviteButton, InviteWelcome } from "@/components/Invite";
 import { ArrowUpRight, CheckCircle, CircleNotch, PaperPlaneRight, Prohibit, UsersThree, XCircle } from "@phosphor-icons/react";
 
 import { authorizationWindow, checkoutTypedData, erc20Abi, txUrl } from "@aevum-kit/aevum";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { getAddress, isAddress, parseUnits, type Address, type Hash } from "viem";
 import { useAccount, useReadContract, useSignMessage, useSignTypedData, useWriteContract } from "wagmi";
 import { KINDS, useActivity, useMemberStats, useMerchantFlags, usePot, useProposals, type ActivityItem, type ProposalView } from "@/components/usePot";
@@ -29,6 +30,10 @@ export default function PotPage() {
   const { net } = useNetwork();
   const { address: me } = useAccount();
   const p = usePot(pot);
+  const potName = p.data?.name;
+  useEffect(() => {
+    if (potName) document.title = `${potName} · PotPilot`;
+  }, [potName]);
 
   if (!pot) return <Shell><div className="notice bad">That isn&apos;t a pot address.</div></Shell>;
   if (p.notFound) return <Shell><div className="notice bad">No pot at {short(pot)} on {net.label}. Check the network in the header.</div></Shell>;
@@ -42,6 +47,7 @@ export default function PotPage() {
 
   return (
     <Shell>
+      <InviteWelcome name={d.name} me={me} isMember={isMember} />
       <section className="page-head">
         <div>
           <p className="eyebrow">
@@ -69,6 +75,7 @@ export default function PotPage() {
               <span className={`dot ${agentLive ? "" : "bad"}`} /> Agent {agentLive ? `on · ${timeLeft(d.agentExpiry).replace(" left", "")}` : "off"}
             </span>
             {!isMember && me && <span className="pill">You&apos;re viewing (not a member)</span>}
+            {isMember && <InviteButton pot={pot} name={d.name} />}
           </div>
         </div>
         <div className="score">

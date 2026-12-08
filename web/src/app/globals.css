@@ -477,3 +477,34 @@ main.home { gap: 88px; padding-top: 56px; }
 .member-who { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
 .status-pill { font-weight: 500; }
 @media (prefers-reduced-motion: reduce) { .spin, .exchange { animation: none; } }
+
+.invite-card { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 22px 24px; border-radius: var(--radius); border: 1px solid var(--line-info); background: radial-gradient(120% 160% at 0% 0%, #142348 0%, var(--surface) 65%); }
+.invite-card h2 { font-size: 20px; padding-right: 32px; }
+.invite-card p { color: var(--text-2); font-size: 15px; max-width: 62ch; }
+.invite-close { position: absolute; top: 14px; right: 14px; }
+
+/* ---------- phones ---------- */
+@media (max-width: 720px) {
+  .topbar .shell { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px 12px; padding-top: 10px; padding-bottom: 8px; }
+  .topbar-end { justify-self: end; }
+  .topbar .nav { grid-column: 1 / -1; order: 3; flex-wrap: nowrap; overflow-x: auto; margin: 0 -6px; scrollbar-width: none; }
+  .topbar .nav a { padding: 6px 10px; font-size: 14px; white-space: nowrap; }
+  .gh-link { display: none; }
+  .demo-tabs button { font-size: 12px; padding: 8px 4px; white-space: normal; line-height: 1.2; }
+  .demo-body { min-height: 0; padding: 18px 12px 8px; }
+  .demo-ask { max-width: 100%; }
+  .hero-copy h1 { font-size: 36px; }
+  .hero-ctas .btn { flex: 1 1 auto; }
+  .live-stats { gap: 24px; }
+  .page-head { flex-direction: column; align-items: flex-start; }
+  .score { align-items: flex-start; }
+  .score-num { font-size: 40px; }
+  .card { padding: 18px; }
+  .preview { position: static; }
+  .segmented { align-self: stretch; }
+  .segmented button { flex: 1 1 auto; padding: 8px 10px; }
+  .bubble { max-width: 100%; }
+  .activity-row { gap: 8px; font-size: 13px; }
+}
+html, body { overflow-x: clip; }
+.hero-split > *, .home > * { min-width: 0; }
