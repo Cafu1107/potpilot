@@ -58,10 +58,12 @@ function networkFor(chainId: unknown): Network | undefined {
 }
 
 /** GET /api/agent?chainId=… → the agent's address (to put in a new pot) and whether it is on. */
+export const dynamic = "force-dynamic";
+
 export async function GET(req: Request) {
   const net = networkFor(new URL(req.url).searchParams.get("chainId"));
   const account = net ? usableOn(accountFromEnv("AGENT_PRIVATE_KEY"), net) : undefined;
-  return NextResponse.json({ enabled: Boolean(account && net?.factory), agent: account?.address ?? null, llm: llmEnabled(), reader: reader() });
+  return NextResponse.json({ enabled: Boolean(account && net?.factory), agent: account?.address ?? null, llm: llmEnabled(), reader: reader() }, { headers: { "cache-control": "no-store" } });
 }
 
 export async function POST(req: Request) {

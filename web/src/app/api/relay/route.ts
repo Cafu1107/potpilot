@@ -41,10 +41,12 @@ function networkFor(chainId: unknown): Network | undefined {
 }
 
 /** GET /api/relay?chainId=… tells the app whether gasless deposits are available on that network. */
+export const dynamic = "force-dynamic";
+
 export async function GET(req: Request) {
   const net = networkFor(new URL(req.url).searchParams.get("chainId"));
   const account = net ? usableOn(accountFromEnv("RELAYER_PRIVATE_KEY"), net) : undefined;
-  return NextResponse.json({ enabled: Boolean(account && net?.factory), relayer: account?.address ?? null });
+  return NextResponse.json({ enabled: Boolean(account && net?.factory), relayer: account?.address ?? null }, { headers: { "cache-control": "no-store" } });
 }
 
 export async function POST(req: Request) {

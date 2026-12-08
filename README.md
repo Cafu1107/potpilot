@@ -152,6 +152,7 @@ The live app runs on Vercel with Root Directory `web`, Node 22, and these produc
 `AGENT_PRIVATE_KEY` and `RELAYER_PRIVATE_KEY` (stored as secrets), and `TRUSTED_IP_HEADER=x-real-ip`
 (Vercel sets that header itself, so clients can't fake their IP for the rate limits).
 `.vercelignore` keeps local `.env` files out of the upload.
+The live agent reads requests with Gemini (`GEMINI_API_KEY`, secret).
 
 ## Live on Aevum testnet
 
