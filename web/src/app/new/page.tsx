@@ -114,7 +114,6 @@ export default function NewPot() {
     <main className="shell">
       <section className="page-head">
         <div>
-          <p className="eyebrow">New pot</p>
           <h1>Write the rules once. The contract keeps them.</h1>
           <p className="lede">Everything below is stored on-chain. Changing it later needs the group&apos;s approval, and the agent can never change it.</p>
         </div>

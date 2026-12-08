@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { Fingerprint, PenNib, ShieldCheck, Sparkle } from "@phosphor-icons/react/dist/ssr";
 import { repoUrl } from "@/lib/env";
 
 export const metadata: Metadata = { title: "How it works" };
@@ -20,7 +21,6 @@ export default function How() {
     <main className="shell">
       <section className="page-head">
         <div>
-          <p className="eyebrow">How it works</p>
           <h1>The AI suggests. The contract decides.</h1>
           <p className="lede">
             Language models can be talked into things. So in PotPilot the model never holds power: it only turns a member&apos;s sentence into one
@@ -29,28 +29,28 @@ export default function How() {
         </div>
       </section>
 
-      <section className="flow" aria-label="Request flow">
-        <div className="card">
-          <span className="step-num">1</span>
-          <h2>A member signs a request</h2>
-          <p className="sub">&ldquo;Pay the museum 12 for our 4 tickets.&rdquo; The wallet signs the exact text, the pot and the time. No gas.</p>
-        </div>
-        <div className="card">
-          <span className="step-num">2</span>
-          <h2>The server checks who asked</h2>
-          <p className="sub">Valid signature, a member of this pot, a pot from our factory, a fresh request, rate limits. Only then does the model run.</p>
-        </div>
-        <div className="card">
-          <span className="step-num">3</span>
-          <h2>Claude reads it</h2>
-          <p className="sub">It picks a merchant by its number in a list and an amount. It can&apos;t type an address, and requests to change rules are refused.</p>
-        </div>
-        <div className="card">
-          <span className="step-num">4</span>
-          <h2>Code decides, the contract enforces</h2>
-          <p className="sub">Inside the rules: agentPay. Outside: a proposal for a vote. The contract re-checks every rule, so a fooled model can&apos;t overspend.</p>
-        </div>
-      </section>
+      <ol className="timeline" aria-label="Request flow">
+        <li>
+          <span className="tl-icon"><PenNib size={16} weight="bold" /></span>
+          <h3>A member signs a request</h3>
+          <p>&ldquo;Pay the museum 12 for our 4 tickets.&rdquo; The wallet signs the exact text, the pot and the time. No gas.</p>
+        </li>
+        <li>
+          <span className="tl-icon"><Fingerprint size={16} weight="bold" /></span>
+          <h3>The server checks who asked</h3>
+          <p>Valid signature, a member of this pot, a pot from our factory, a fresh request, rate limits. Only then does the model run.</p>
+        </li>
+        <li>
+          <span className="tl-icon"><Sparkle size={16} weight="bold" /></span>
+          <h3>Claude reads it</h3>
+          <p>It picks a merchant by its number in a list, and an amount. It can&apos;t type an address, and requests to change rules are refused.</p>
+        </li>
+        <li>
+          <span className="tl-icon"><ShieldCheck size={16} weight="bold" /></span>
+          <h3>Code decides, the contract enforces</h3>
+          <p>Inside the rules: agentPay. Outside them: a proposal for a vote. The contract re-checks every rule, so a fooled model can&apos;t overspend.</p>
+        </li>
+      </ol>
 
       <section className="card flush">
         <table className="data">

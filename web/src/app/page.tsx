@@ -10,6 +10,9 @@ import { useTokenBalance } from "@/components/useToken";
 import { potAbi, potFactoryAbi } from "@/lib/abi";
 import { money, timeLeft } from "@/lib/format";
 import { useNetwork } from "@/lib/network";
+import { repoUrl } from "@/lib/env";
+import { AgentDemo } from "@/components/AgentDemo";
+import { ArrowsCounterClockwise, GasPump, Pause, ShieldCheck, UsersThree } from "@phosphor-icons/react";
 
 export default function Home() {
   const { net } = useNetwork();
@@ -27,49 +30,27 @@ export default function Home() {
   const list = ((pots.data ?? []) as Address[]).slice().reverse();
 
   return (
-    <main className="shell">
-      <section className="hero">
-        <p className="eyebrow">Group wallet · AI agent · Aevum testnet</p>
-        <h1>
-          Pool money with your group.
-          <br />
-          Let an AI agent spend it, <span className="accent-text">only by your rules.</span>
-        </h1>
-        <p className="lede">
-          Friends, clubs and teams put tUSD8 into one pot. Ask the agent in plain words, like &ldquo;pay the museum 12 for our 4 tickets&rdquo;. Small
-          payments to merchants the group approved go out at once. Anything bigger, or to someone new, becomes a proposal the group votes on. The
-          limits live in the smart contract, so the agent can&apos;t talk its way around them.
-        </p>
-        <div className="row" style={{ marginTop: 22, gap: 12 }}>
-          {isConnected ? (
-            <Link className="btn big" href="/new">
-              Create a pot
+    <main className="shell home">
+      <section className="hero-split">
+        <div className="hero-copy">
+          <h1>
+            Group money, spent by an agent that <em>follows your rules.</em>
+          </h1>
+          <p className="lede">Pool tUSD8 with friends and ask for payments in plain words. The smart contract enforces every limit, even on the AI.</p>
+          <div className="hero-ctas">
+            {isConnected ? (
+              <Link className="btn big" href="/new">
+                Create a pot
+              </Link>
+            ) : (
+              <ConnectButton label="Connect wallet" />
+            )}
+            <Link className="btn big ghost" href="/how">
+              How it works
             </Link>
-          ) : (
-            <ConnectButton label="Connect wallet to start" />
-          )}
-          <Link className="btn big secondary" href="/how">
-            How the rules are enforced
-          </Link>
+          </div>
         </div>
-      </section>
-
-      <section className="trio" aria-label="How it works">
-        <div className="card">
-          <span className="step-num">1</span>
-          <h2>Set the rules together</h2>
-          <p className="sub">Members, how many approvals a decision needs, which merchants are allowed, a per-payment cap, a daily budget and an end date.</p>
-        </div>
-        <div className="card">
-          <span className="step-num">2</span>
-          <h2>Ask the agent</h2>
-          <p className="sub">Any member writes a request and signs it. Inside the rules, the agent pays on its own. Outside them, it opens a vote.</p>
-        </div>
-        <div className="card">
-          <span className="step-num">3</span>
-          <h2>Stay in control</h2>
-          <p className="sub">One member can pause the agent at any time. Every payment is on-chain. When the pot closes, what&apos;s left is refunded pro rata.</p>
-        </div>
+        <AgentDemo />
       </section>
 
       {isConnected && <SetupStrip onChain={onChain} />}
@@ -90,7 +71,10 @@ export default function Home() {
               <span>Deploy it (see the README), then set NEXT_PUBLIC_FACTORY_{net.key.toUpperCase()} in web/.env.local.</span>
             </div>
           ) : pots.isLoading ? (
-            <div className="card empty">Looking for your pots…</div>
+            <div className="pot-grid">
+              <div className="card skeleton" />
+              <div className="card skeleton" />
+            </div>
           ) : list.length === 0 ? (
             <div className="card empty">
               <p>You&apos;re not in any pot yet.</p>
@@ -103,7 +87,76 @@ export default function Home() {
           )}
         </section>
       )}
+
+      <section className="guarantees" aria-labelledby="g-title">
+        <h2 id="g-title">The agent is useful. The contract is in charge.</h2>
+        <div className="bento">
+          <article className="cell wide tint">
+            <ShieldCheck size={26} weight="duotone" />
+            <h3>Limits live on-chain</h3>
+            <p>Per-payment cap, daily budget and allowed merchants are stored in the pot. A confused or tricked model still can&apos;t go past them.</p>
+          </article>
+          <article className="cell">
+            <UsersThree size={26} weight="duotone" />
+            <h3>Bigger means a vote</h3>
+            <p>Over a cap or to someone new, the agent can only open a proposal.</p>
+          </article>
+          <article className="cell">
+            <Pause size={26} weight="duotone" />
+            <h3>One tap to pause</h3>
+            <p>Any member can stop the agent at once. Restarting it takes a vote.</p>
+          </article>
+          <article className="cell">
+            <GasPump size={26} weight="duotone" />
+            <h3>Gasless deposits</h3>
+            <p>Sign once with EIP-3009. A relayer pays the gas.</p>
+          </article>
+          <article className="cell wide accent">
+            <ArrowsCounterClockwise size={26} weight="duotone" />
+            <h3>Fair refunds</h3>
+            <p>When the pot ends, everyone takes back their share of what&apos;s left, in proportion to what they put in.</p>
+          </article>
+        </div>
+      </section>
+
+      <LiveStrip />
     </main>
+  );
+}
+
+function LiveStrip() {
+  const { net } = useNetwork();
+  const count = useReadContract({ address: net.factory, abi: potFactoryAbi, functionName: "potCount", chainId: net.chain.id, query: { enabled: Boolean(net.factory) } });
+  if (!net.factory) return null;
+  return (
+    <section className="live">
+      <div>
+        <h2>Live on {net.chain.name}</h2>
+        <p className="fine">Every pot, payment and vote is a real transaction you can open in the explorer.</p>
+      </div>
+      <dl className="live-stats">
+        <div>
+          <dt>Pots created</dt>
+          <dd className="num">{count.data !== undefined ? String(count.data) : "…"}</dd>
+        </div>
+        <div>
+          <dt>Factory</dt>
+          <dd>
+            <a href={`${net.chain.blockExplorers?.default.url}/address/${net.factory}`} target="_blank" rel="noreferrer" className="mono">
+              {net.factory.slice(0, 6)}…{net.factory.slice(-4)}
+            </a>
+          </dd>
+        </div>
+        <div>
+          <dt>Source</dt>
+          <dd>
+            <a href={repoUrl} target="_blank" rel="noreferrer">
+              GitHub
+            </a>
+          </dd>
+        </div>
+      </dl>
+    </section>
   );
 }
 
