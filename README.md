@@ -18,7 +18,7 @@ Built for the **QDay Aevum Builder Challenge #1** on **Aevum testnet** (chain 44
 | Token | tUSD8 `0x456569838f1d43009A91ebA4263147Afd7233483` (6 decimals, EIP-3009) |
 | PotFactory | [`0xdA68573146C177b02f62a0BA5597D454EDBC7153`](https://explorer-test.qday.info/address/0xdA68573146C177b02f62a0BA5597D454EDBC7153) · deploy tx [`0x3d6c98…7913`](https://explorer-test.qday.info/tx/0x3d6c9875962c4a0b892022716214f2dc3ac99ef6338bb667084feed0e0337913) · block 5205858 |
 | Demo pot | [`0xADe704d4BDbca76528170537a0aEd92eA81A6102`](https://explorer-test.qday.info/address/0xADe704d4BDbca76528170537a0aEd92eA81A6102) · [all testnet transactions](#live-on-aevum-testnet) |
-| Live app | _TBD_ |
+| Live app | **https://potpilot-iota.vercel.app** (Aevum testnet; add the network in your wallet, get test tokens with `/faucet` in the QDay Discord) |
 | Demo video | _TBD_ |
 
 ## Why
@@ -141,6 +141,12 @@ cd contracts && forge script script/Deploy.s.sol --rpc-url https://rpc-test.qday
 Then set `NEXT_PUBLIC_FACTORY_AEVUM`, `NEXT_PUBLIC_DEPLOY_BLOCK_AEVUM`, `AGENT_PRIVATE_KEY` and
 `RELAYER_PRIVATE_KEY` (fresh test wallets with a little tQDAY each; never anvil keys) and deploy `web/`
 to any Node host. Test tokens: `/faucet` in the QDay Discord (1 tQDAY + 5 tUSD8).
+
+The live app runs on Vercel with Root Directory `web`, Node 22, and these production variables:
+`NEXT_PUBLIC_NETWORKS=aevum`, `NEXT_PUBLIC_FACTORY_AEVUM`, `NEXT_PUBLIC_DEPLOY_BLOCK_AEVUM`,
+`AGENT_PRIVATE_KEY` and `RELAYER_PRIVATE_KEY` (stored as secrets), and `TRUSTED_IP_HEADER=x-real-ip`
+(Vercel sets that header itself, so clients can't fake their IP for the rate limits).
+`.vercelignore` keeps local `.env` files out of the upload.
 
 ## Live on Aevum testnet
 

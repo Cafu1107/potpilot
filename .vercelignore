@@ -1,0 +1,13 @@
+# Never upload local secrets or build output; Vercel gets its settings from project env vars.
+.env*
+!.env.example
+**/.env*
+!**/.env.example
+node_modules
+**/node_modules
+**/.next
+contracts/out
+contracts/cache
+contracts/broadcast
+contracts/lib
+.vercel

@@ -587,7 +587,8 @@ function Rules({ pot, d, isMember, ended }: { pot: Address; d: Pot; isMember: bo
       </p>
       <h3 className="mini">Allowed merchants</h3>
       <div className="chips">
-        {allowed.length === 0 && <span className="fine">None. Every payment needs a vote.</span>}
+        {!flags.data && d.merchantsEver.length > 0 && <span className="fine">Loading…</span>}
+        {(flags.data || d.merchantsEver.length === 0) && allowed.length === 0 && <span className="fine">None. Every payment needs a vote.</span>}
         {allowed.map((m) => (
           <span key={m} className="pill" title={m}>
             {who(m)}
@@ -627,7 +628,7 @@ function Members({ pot, d }: { pot: Address; d: Pot }) {
                 {who(m, me)}
               </span>
               <span className="num">
-                {money(dep)} <span className="fine">· {share}%</span>
+                {dep === undefined ? <span className="fine">…</span> : <>{money(dep)} <span className="fine">· {share}%</span></>}
               </span>
             </div>
           );
