@@ -42,7 +42,7 @@ export default function How() {
         </li>
         <li>
           <span className="tl-icon"><Sparkle size={16} weight="bold" /></span>
-          <h3>Claude reads it</h3>
+          <h3>A language model reads it</h3>
           <p>It picks a merchant by its number in a list, and an amount. It can&apos;t type an address, and requests to change rules are refused.</p>
         </li>
         <li>

@@ -17,6 +17,8 @@ their own LICENSE files, and the JavaScript packages are installed from npm.
 |---|---|---|---|
 | next | 16.4.6 | MIT | web |
 | @anthropic-ai/sdk | 1.18.0 | MIT | web (agent request reader) |
+| @google/genai | 3.8.0 | Apache-2.0 | web (agent request reader) |
+| @phosphor-icons/react | 2.1.10 | MIT | web (icons) |
 | zod | 4.6.7 | MIT | web |
 | server-only | 0.0.1 | MIT | web |
 | react, react-dom | 19.2.0 | MIT | web |

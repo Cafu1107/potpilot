@@ -29,7 +29,7 @@ import {
   releaseInFlight,
   usableOn,
 } from "@/lib/server/rails";
-import { llmEnabled, understand, type Candidate } from "@/lib/server/understand";
+import { llmEnabled, reader, understand, type Candidate } from "@/lib/server/understand";
 
 /**
  * The pot's agent. A member signs a request in plain words; this route:
@@ -61,7 +61,7 @@ function networkFor(chainId: unknown): Network | undefined {
 export async function GET(req: Request) {
   const net = networkFor(new URL(req.url).searchParams.get("chainId"));
   const account = net ? usableOn(accountFromEnv("AGENT_PRIVATE_KEY"), net) : undefined;
-  return NextResponse.json({ enabled: Boolean(account && net?.factory), agent: account?.address ?? null, llm: llmEnabled() });
+  return NextResponse.json({ enabled: Boolean(account && net?.factory), agent: account?.address ?? null, llm: llmEnabled(), reader: reader() });
 }
 
 export async function POST(req: Request) {

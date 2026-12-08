@@ -44,7 +44,7 @@ budget, an event organizer paying a fixed set of vendors.
  signs "Pay the museum   ──►  1. signature valid? signer is a member?
  12 for 4 tickets"              pot made by our factory? agent = us?
  (EIP-191, no gas)              fresh (≤5 min)? rate limits ok?
-                              2. Claude (or rules) → { merchant #i, amount, memo }
+                              2. LLM (Gemini or Claude) or rules → { merchant #i, amount, memo }
                                  picks by list index, never types an address
                               3. plain code vs live on-chain rules:
                                    allowed + ≤ cap + ≤ today's budget  ──►  agentPay(paymentId, …)
@@ -79,7 +79,12 @@ budget, an event organizer paying a fixed set of vendors.
    and decides pay-vs-propose with plain code.
 4. The contract checks everything again. Worst case of a fooled model: a proposal the group can ignore.
 
-Without `ANTHROPIC_API_KEY` a rule-based reader is used, so the app works with no AI key at all.
+The reader is pluggable. With `GEMINI_API_KEY` the live app uses Google Gemini (`GEMINI_MODEL`, default
+`gemini-3.5-flash-lite`) with JSON-schema structured output; with `ANTHROPIC_API_KEY` it uses Claude. With no
+key, or when the model errors or hits a rate limit, a rule-based reader answers instead, so the demo never stops.
+Every agent reply in the UI says which reader produced it. Only the request text and the merchant names are
+sent to the model: no addresses, balances or personal data. (On Gemini's free tier Google may use API inputs to
+improve its products, which is one more reason nothing private goes in.)
 
 ## What's in the repo
 
@@ -96,7 +101,7 @@ web/                Next.js 16 + wagmi + RainbowKit
   src/app/how/                  the security model
   src/app/api/agent/            the agent (signature → understand → decide → send)
   src/app/api/relay/            gasless deposits (EIP-3009 relayer)
-  src/lib/server/understand.ts  Claude structured output + rule-based fallback
+  src/lib/server/understand.ts  Gemini / Claude structured output + rule-based fallback
   scripts/e2e-fork.mjs          16-check end-to-end run against a local fork
   scripts/demo-aevum.mjs        the same story with real transactions on Aevum testnet
 packages/aevum/     chain config, tUSD8 helpers, chunked log reader (from the starter kit)
@@ -123,7 +128,7 @@ cd contracts && forge script script/Deploy.s.sol --rpc-url http://127.0.0.1:8555
 #   NEXT_PUBLIC_NETWORKS=fork
 #   NEXT_PUBLIC_FACTORY_FORK=<PotFactory address>
 #   AGENT_PRIVATE_KEY=<anvil key 8>     RELAYER_PRIVATE_KEY=<anvil key 9>
-#   ANTHROPIC_API_KEY=<optional>
+#   GEMINI_API_KEY=<optional>  or  ANTHROPIC_API_KEY=<optional>
 pnpm dev
 
 # 4. the scripted demo: 3 members, deposits (one gasless), agent payments, a vote,

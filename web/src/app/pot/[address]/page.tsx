@@ -126,7 +126,7 @@ function TxLine({ state, hash }: { state: TxState; hash?: Hash }) {
 
 // ---------------------------------------------------------------- ask the agent
 
-type AgentReply = { outcome: "paid" | "proposed" | "none" | "duplicate"; message: string; hash?: Hash; by?: "claude" | "rules" } | { error: string };
+type AgentReply = { outcome: "paid" | "proposed" | "none" | "duplicate"; message: string; hash?: Hash; by?: "gemini" | "claude" | "rules" } | { error: string };
 
 const EXAMPLES = ["Pay the museum 12 for our 4 tickets", "Pizza for everyone, 18 tUSD8", "Metro cards, 6", "Müzeye 30 öde"];
 
@@ -139,7 +139,7 @@ function AskAgent({ pot, d, isMember, agentLive }: { pot: Address; d: Pot; isMem
   const [replies, setReplies] = useState<{ q: string; a: AgentReply }[]>([]);
   const info = useQuery({
     queryKey: ["agent-info", net.chain.id],
-    queryFn: async () => (await (await fetch(`/api/agent?chainId=${net.chain.id}`)).json()) as { enabled: boolean; agent: Address | null; llm: boolean },
+    queryFn: async () => (await (await fetch(`/api/agent?chainId=${net.chain.id}`)).json()) as { enabled: boolean; agent: Address | null; llm: boolean; reader?: "gemini" | "claude" | "rules" },
   });
   const ours = info.data?.agent && sameAddress(info.data.agent, d.agent);
 
@@ -170,7 +170,7 @@ function AskAgent({ pot, d, isMember, agentLive }: { pot: Address; d: Pot; isMem
     <div className="card agent-card">
       <div className="section-head">
         <h2>Ask the agent</h2>
-        {info.data && <span className="fine">{info.data.llm ? "Reads requests with Claude" : "Rule-based reader"}</span>}
+        {info.data && <span className="fine">{info.data.reader === "gemini" ? "Reads requests with Gemini" : info.data.reader === "claude" ? "Reads requests with Claude" : "Rule-based reader"}</span>}
       </div>
       <p className="sub">
         Up to {money(d.perTxCap)} per payment and {money(d.remainingToday)} more today, only to allowed merchants. Bigger or new? It opens a vote instead.
@@ -248,6 +248,11 @@ function AskAgent({ pot, d, isMember, agentLive }: { pot: Address; d: Pot; isMem
                     </strong>
                   </div>
                   <span>{"error" in r.a ? r.a.error : r.a.message}</span>
+                  {!("error" in r.a) && r.a.by && (
+                    <span className="read-by">
+                      {r.a.by === "rules" ? (info.data?.llm ? "Read by the rule-based fallback" : "Read by the rule-based reader") : `Read by ${r.a.by === "gemini" ? "Gemini" : "Claude"}`}
+                    </span>
+                  )}
                   {!("error" in r.a) && r.a.hash && net.hasExplorer && (
                     <a className="tx-link" href={txUrl(r.a.hash)} target="_blank" rel="noreferrer">
                       View transaction <ArrowUpRight size={12} weight="bold" />
