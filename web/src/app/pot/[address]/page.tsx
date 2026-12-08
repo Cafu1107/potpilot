@@ -1,5 +1,8 @@
 "use client";
 
+import { Avatar } from "@/components/Avatar";
+import { ArrowUpRight, CheckCircle, CircleNotch, PaperPlaneRight, Prohibit, UsersThree, XCircle } from "@phosphor-icons/react";
+
 import { authorizationWindow, checkoutTypedData, erc20Abi, txUrl } from "@aevum-kit/aevum";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
@@ -44,6 +47,14 @@ export default function PotPage() {
           <p className="eyebrow">
             <Link href="/">My pots</Link> / {short(pot)}
           </p>
+          <div className="avatar-stack head">
+            {d.members.slice(0, 8).map((m) => (
+              <Avatar key={m} address={m} size={30} />
+            ))}
+            <span className="fine">
+              {d.members.length} member{d.members.length === 1 ? "" : "s"} · {d.threshold} to decide
+            </span>
+          </div>
           <h1>{d.name}</h1>
           <div className="row" style={{ gap: 8, marginTop: 14 }}>
             {d.closed ? (
@@ -186,8 +197,8 @@ function AskAgent({ pot, d, isMember, agentLive }: { pot: Address; d: Pot; isMem
                 }
               }}
             />
-            <button className="btn" disabled={Boolean(busy) || !text.trim()}>
-              Send
+            <button className="btn send" aria-label="Send to the agent" disabled={Boolean(busy) || !text.trim()}>
+              <PaperPlaneRight size={18} weight="fill" />
             </button>
           </form>
           <div className="chips">
@@ -199,25 +210,48 @@ function AskAgent({ pot, d, isMember, agentLive }: { pot: Address; d: Pot; isMem
           </div>
         </>
       )}
-      {busy && <div className="notice">{busy}</div>}
-      {replies.map((r, i) => (
-        <div key={i} className="reply">
-          <p className="reply-q">“{r.q}”</p>
-          {"error" in r.a ? (
-            <div className="notice bad">{r.a.error}</div>
-          ) : (
-            <div className={`notice ${r.a.outcome === "paid" ? "good" : r.a.outcome === "proposed" ? "warn" : ""}`}>
-              <strong>{r.a.outcome === "paid" ? "Paid" : r.a.outcome === "proposed" ? "Sent to the group for a vote" : r.a.outcome === "duplicate" ? "Already done" : "Nothing sent"}</strong>
-              <span>{r.a.message}</span>
-              {r.a.hash && net.hasExplorer && (
-                <a className="fine" href={txUrl(r.a.hash)} target="_blank" rel="noreferrer">
-                  View transaction ↗
-                </a>
-              )}
+      {(replies.length > 0 || busy) && (
+        <div className="thread">
+          {busy && (
+            <div className="bubble agent pending">
+              <CircleNotch size={16} className="spin" /> {busy}
             </div>
           )}
+          {replies.map((r, i) => {
+            const kind = "error" in r.a ? "bad" : r.a.outcome === "paid" ? "good" : r.a.outcome === "proposed" ? "vote" : "muted";
+            return (
+              <div key={i} className="exchange">
+                <div className="bubble me">{r.q}</div>
+                <div className={`bubble agent ${kind}`}>
+                  <div className="bubble-title">
+                    {kind === "good" && <CheckCircle size={16} weight="fill" />}
+                    {kind === "vote" && <UsersThree size={16} weight="fill" />}
+                    {kind === "bad" && <XCircle size={16} weight="fill" />}
+                    {kind === "muted" && <Prohibit size={16} weight="bold" />}
+                    <strong>
+                      {"error" in r.a
+                        ? "Not done"
+                        : r.a.outcome === "paid"
+                          ? "Paid"
+                          : r.a.outcome === "proposed"
+                            ? "Sent to the group for a vote"
+                            : r.a.outcome === "duplicate"
+                              ? "Already done"
+                              : "Nothing sent"}
+                    </strong>
+                  </div>
+                  <span>{"error" in r.a ? r.a.error : r.a.message}</span>
+                  {!("error" in r.a) && r.a.hash && net.hasExplorer && (
+                    <a className="tx-link" href={txUrl(r.a.hash)} target="_blank" rel="noreferrer">
+                      View transaction <ArrowUpRight size={12} weight="bold" />
+                    </a>
+                  )}
+                </div>
+              </div>
+            );
+          })}
         </div>
-      ))}
+      )}
     </div>
   );
 }
@@ -624,8 +658,9 @@ function Members({ pot, d }: { pot: Address; d: Pot }) {
           const share = dep !== undefined && d.totalDeposited > 0n ? Number((dep * 1000n) / d.totalDeposited) / 10 : 0;
           return (
             <div key={m} className="line">
-              <span className="mono" title={m}>
-                {who(m, me)}
+              <span className="member-who" title={m}>
+                <Avatar address={m} size={24} />
+                <span className="mono">{who(m, me)}</span>
               </span>
               <span className="num">
                 {dep === undefined ? <span className="fine">…</span> : <>{money(dep)} <span className="fine">· {share}%</span></>}

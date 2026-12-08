@@ -10,6 +10,10 @@ import { explain } from "@/lib/errors";
 import { DECIMALS, sameAddress, short } from "@/lib/format";
 import { directory } from "@/lib/merchants";
 import { useNetwork } from "@/lib/network";
+import { Avatar } from "@/components/Avatar";
+import {
+  BookOpen, CalendarBlank, Check, Cloud, Coins, ForkKnife, HourglassMedium, Plus, Robot, SoccerBall, Storefront, Ticket, Train, UsersThree, X, type Icon,
+} from "@phosphor-icons/react";
 
 const DAY = 86400;
 
@@ -26,7 +30,8 @@ export default function NewPot() {
   });
 
   const [name, setName] = useState("Museum trip");
-  const [others, setOthers] = useState("");
+  const [others, setOthers] = useState<Address[]>([]);
+  const [draft, setDraft] = useState("");
   const [threshold, setThreshold] = useState(2);
   const [useAgent, setUseAgent] = useState(true);
   const [perTx, setPerTx] = useState("10");
@@ -35,17 +40,18 @@ export default function NewPot() {
   const [agentDays, setAgentDays] = useState(5);
   const [picked, setPicked] = useState<Address[]>([directory[0]!.address, directory[1]!.address, directory[2]!.address]);
   const [custom, setCustom] = useState("");
+  const draftBad = draft.trim() !== "" && draft.split(/[\s,;]+/).filter(Boolean).some((a) => !isAddress(a.trim()));
+  function addDraft() {
+    const found = draft.split(/[\s,;]+/).map((x) => x.trim()).filter((x) => isAddress(x)).map((x) => getAddress(x));
+    if (!found.length) return;
+    setOthers((prev) => [...prev, ...found].filter((a, i, arr) => arr.findIndex((b) => sameAddress(a, b)) === i && !sameAddress(a, me)));
+    setDraft("");
+  }
   const [state, setState] = useState<{ busy?: string; error?: string }>({});
 
   const memberList = useMemo(() => {
-    const extra = others
-      .split(/[\s,;]+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const bad = extra.filter((a) => !isAddress(a));
-    const good = extra.filter((a) => isAddress(a)).map((a) => getAddress(a));
-    const all = [...(me ? [me] : []), ...good].filter((a, i, arr) => arr.findIndex((b) => sameAddress(a, b)) === i);
-    return { all, bad };
+    const all = [...(me ? [me] : []), ...others].filter((a, i, arr) => arr.findIndex((b) => sameAddress(a, b)) === i);
+    return { all, bad: [] as string[] };
   }, [others, me]);
   const n = memberList.all.length;
   const t = Math.min(Math.max(1, threshold), Math.max(1, n));
@@ -60,7 +66,8 @@ export default function NewPot() {
   const agent = useAgent ? agentInfo.data?.agent ?? undefined : undefined;
   const problems: string[] = [];
   if (!name.trim()) problems.push("Give the pot a name.");
-  if (memberList.bad.length) problems.push(`Not an address: ${memberList.bad[0]}`);
+  if (draftBad) problems.push("The address you typed isn't valid yet. Fix it or clear the field.");
+  else if (draft.trim()) problems.push("Press Add to include the address you typed.");
   if (useAgent && !agent) problems.push("The agent isn't available on this network. Untick it or set AGENT_PRIVATE_KEY on the server.");
   if (merchants.some((m) => memberList.all.some((x) => sameAddress(x, m)))) problems.push("A member can't also be a merchant.");
   let perTxUnits = 0n, dailyUnits = 0n;
@@ -110,128 +117,259 @@ export default function NewPot() {
 
   const ready = isConnected && chainId === net.chain.id && net.factory && problems.length === 0 && n > 0;
 
+  const icons: Record<string, Icon> = { Tickets: Ticket, Food: ForkKnife, Transport: Train, Software: Cloud, Books: BookOpen, Sports: SoccerBall };
+
   return (
-    <main className="shell">
+    <main className="shell create">
       <section className="page-head">
         <div>
-          <h1>Write the rules once. The contract keeps them.</h1>
-          <p className="lede">Everything below is stored on-chain. Changing it later needs the group&apos;s approval, and the agent can never change it.</p>
+          <h1>Create a pot</h1>
+          <p className="lede">Write the rules once. They are stored on-chain, only the group can change them, and the agent never can.</p>
         </div>
       </section>
 
-      <div className="grid-2">
-        <div className="stack">
-          <div className="card form">
-            <h2>Who&apos;s in</h2>
-            <label>
+      <div className="create-grid">
+        <div className="create-form">
+          <section className="fsec">
+            <header>
+              <h2>Name and members</h2>
+              <p>Everyone here can deposit, ask the agent, vote and pause.</p>
+            </header>
+            <label className="fl">
               <span>Pot name</span>
-              <input className="field" value={name} maxLength={64} onChange={(e) => setName(e.target.value)} />
+              <input className="field plain" value={name} maxLength={64} onChange={(e) => setName(e.target.value)} placeholder="Museum trip" />
             </label>
-            <label>
-              <span>Other members&apos; wallet addresses (you&apos;re added automatically)</span>
-              <textarea className="field" rows={3} placeholder="0x… one per line" value={others} onChange={(e) => setOthers(e.target.value)} />
-            </label>
-            <label>
-              <span>
-                Approvals needed for a group decision: <strong>{t}</strong> of {n || 1}
-              </span>
-              <input type="range" min={1} max={Math.max(1, n)} value={t} onChange={(e) => setThreshold(Number(e.target.value))} />
-            </label>
-          </div>
-
-          <div className="card form">
-            <h2>Where the agent may pay</h2>
-            <p className="sub">The agent pays these on its own, inside the caps. Paying anyone else always needs a vote.</p>
-            <div className="merchant-picks">
-              {directory.map((m) => {
-                const on = picked.some((p) => sameAddress(p, m.address));
-                return (
-                  <button
-                    type="button"
-                    key={m.address}
-                    className="merchant-pick"
-                    aria-pressed={on}
-                    onClick={() => setPicked(on ? picked.filter((p) => !sameAddress(p, m.address)) : [...picked, m.address])}
-                  >
-                    <strong>{m.name}</strong>
-                    <span>{m.category}</span>
-                  </button>
-                );
-              })}
-            </div>
-            <label>
-              <span>Other merchant addresses (optional)</span>
-              <input className="field" placeholder="0x…" value={custom} onChange={(e) => setCustom(e.target.value)} />
-            </label>
-          </div>
-        </div>
-
-        <div className="stack">
-          <div className="card form">
-            <h2>The agent&apos;s limits</h2>
-            <label className="toggle">
-              <input type="checkbox" checked={useAgent} onChange={(e) => setUseAgent(e.target.checked)} />
-              <span>
-                Give this pot an AI agent{" "}
-                {agentInfo.data?.agent ? <code className="fine">{short(agentInfo.data.agent)}</code> : <span className="fine">(not available on this network)</span>}
-              </span>
-            </label>
-            <div className="two">
-              <label>
-                <span>Max per payment (tUSD8)</span>
-                <input className="field" inputMode="decimal" value={perTx} onChange={(e) => setPerTx(e.target.value)} />
-              </label>
-              <label>
-                <span>Agent budget per day (tUSD8)</span>
-                <input className="field" inputMode="decimal" value={daily} onChange={(e) => setDaily(e.target.value)} />
-              </label>
-            </div>
-            <div className="two">
-              <label>
-                <span>Pot ends in (days)</span>
-                <input className="field" type="number" min={1} max={365} value={days} onChange={(e) => setDays(Number(e.target.value))} />
-              </label>
-              <label>
-                <span>Agent session expires in (days)</span>
-                <input className="field" type="number" min={1} max={days} value={agentDays} onChange={(e) => setAgentDays(Number(e.target.value))} />
-              </label>
-            </div>
-          </div>
-
-          <div className="card info">
-            <h2>In plain words</h2>
-            <ul>
-              <li>
-                {n} member{n === 1 ? "" : "s"}. Any {t} can approve a payment, a rule change, or closing early.
-              </li>
-              <li>
-                {agent ? (
-                  <>
-                    The agent may pay {merchants.length} merchant{merchants.length === 1 ? "" : "s"} up to {perTx || 0} tUSD8 each, {daily || 0} tUSD8 a day in
-                    total, for {agentDays} days.
-                  </>
-                ) : (
-                  "No agent: every payment is a group vote."
+            <div className="fl">
+              <span>Members</span>
+              <ul className="member-list">
+                {me && (
+                  <li>
+                    <Avatar address={me} />
+                    <span className="mono">{short(me)}</span>
+                    <span className="tag">You</span>
+                  </li>
                 )}
-              </li>
-              <li>Any single member can pause the agent instantly.</li>
-              <li>After {days} days anyone can close the pot, and everyone gets back their share of what&apos;s left.</li>
-            </ul>
-          </div>
+                {others.map((a) => (
+                  <li key={a}>
+                    <Avatar address={a} />
+                    <span className="mono" title={a}>
+                      {short(a)}
+                    </span>
+                    <button type="button" className="icon-btn" aria-label={`Remove ${a}`} onClick={() => setOthers(others.filter((x) => !sameAddress(x, a)))}>
+                      <X size={14} weight="bold" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <div className="add-row">
+                <input
+                  className={`field ${draftBad ? "invalid" : ""}`}
+                  placeholder="Paste a wallet address, 0x…"
+                  value={draft}
+                  aria-invalid={draftBad}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      addDraft();
+                    }
+                  }}
+                />
+                <button type="button" className="btn secondary" disabled={!draft.trim() || draftBad} onClick={addDraft}>
+                  <Plus size={16} weight="bold" /> Add
+                </button>
+              </div>
+              {draftBad && <span className="field-error">That doesn&apos;t look like a wallet address.</span>}
+            </div>
+          </section>
 
-          {problems.length > 0 && (
-            <div className="notice warn">
-              {problems.map((p) => (
-                <span key={p}>{p}</span>
+          <section className="fsec">
+            <header>
+              <h2>Decisions</h2>
+              <p>How many members must approve a bigger payment, a new merchant, a rule change or closing early.</p>
+            </header>
+            <div className="segmented" role="radiogroup" aria-label="Approvals needed">
+              {Array.from({ length: Math.max(1, n) }, (_, i) => i + 1).map((k) => (
+                <button key={k} type="button" role="radio" aria-checked={k === t} onClick={() => setThreshold(k)}>
+                  {k} of {Math.max(1, n)}
+                </button>
               ))}
             </div>
+          </section>
+
+          <section className="fsec">
+            <header className="row-between">
+              <div>
+                <h2>The agent</h2>
+                <p>Pays on its own only inside these limits. Anything else becomes a proposal.</p>
+              </div>
+              <button type="button" role="switch" aria-checked={useAgent} aria-label="Give this pot an AI agent" className="switch" onClick={() => setUseAgent(!useAgent)}>
+                <span />
+              </button>
+            </header>
+            {useAgent ? (
+              <>
+                <div className="two">
+                  <label className="fl">
+                    <span>Max per payment</span>
+                    <span className="suffix-field">
+                      <input className="field" inputMode="decimal" value={perTx} onChange={(e) => setPerTx(e.target.value)} />
+                      <em>tUSD8</em>
+                    </span>
+                  </label>
+                  <label className="fl">
+                    <span>Budget per day</span>
+                    <span className="suffix-field">
+                      <input className="field" inputMode="decimal" value={daily} onChange={(e) => setDaily(e.target.value)} />
+                      <em>tUSD8</em>
+                    </span>
+                  </label>
+                </div>
+                <label className="fl">
+                  <span>Agent access ends after</span>
+                  <span className="suffix-field narrow">
+                    <input className="field" type="number" min={1} max={days} value={agentDays} onChange={(e) => setAgentDays(Number(e.target.value))} />
+                    <em>days</em>
+                  </span>
+                </label>
+                <p className="fine">
+                  Agent wallet {agentInfo.data?.agent ? <code>{short(agentInfo.data.agent)}</code> : "not available on this network"}
+                </p>
+              </>
+            ) : (
+              <p className="fine">No agent. Every payment will be a group vote.</p>
+            )}
+          </section>
+
+          {useAgent && (
+            <section className="fsec">
+              <header>
+                <h2>Where the agent may pay</h2>
+                <p>Paying anyone else always needs a vote.</p>
+              </header>
+              <div className="merchant-picks">
+                {directory.map((m) => {
+                  const on = picked.some((p) => sameAddress(p, m.address));
+                  const I = icons[m.category] ?? Storefront;
+                  return (
+                    <button
+                      type="button"
+                      key={m.address}
+                      className="merchant-pick"
+                      aria-pressed={on}
+                      onClick={() => setPicked(on ? picked.filter((p) => !sameAddress(p, m.address)) : [...picked, m.address])}
+                    >
+                      <I size={20} weight="duotone" />
+                      <span className="mp-text">
+                        <strong>{m.name}</strong>
+                        <span>{m.category}</span>
+                      </span>
+                      <span className="mp-check">{on && <Check size={12} weight="bold" />}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <label className="fl">
+                <span>Other merchant addresses (optional)</span>
+                <input className="field" placeholder="0x…" value={custom} onChange={(e) => setCustom(e.target.value)} />
+              </label>
+            </section>
           )}
-          {state.error && <div className="notice bad">{state.error}</div>}
-          {!net.factory && <div className="notice warn">No PotFactory is configured on {net.label}.</div>}
-          <button className="btn big block" disabled={!ready || Boolean(state.busy)} onClick={create}>
-            {state.busy ?? (isConnected ? "Create pot" : "Connect your wallet first")}
-          </button>
+
+          <section className="fsec">
+            <header>
+              <h2>Duration</h2>
+              <p>After this, anyone can close the pot and everyone takes back their share of what&apos;s left.</p>
+            </header>
+            <div className="segmented" role="radiogroup" aria-label="Pot duration">
+              {[1, 7, 30, 90].map((d) => (
+                <button key={d} type="button" role="radio" aria-checked={days === d} onClick={() => { setDays(d); if (agentDays > d) setAgentDays(d); }}>
+                  {d === 1 ? "1 day" : `${d} days`}
+                </button>
+              ))}
+            </div>
+          </section>
         </div>
+
+        <aside className="preview">
+          <div className="preview-card">
+            <div className="preview-head">
+              <span className="fine">Preview</span>
+              <h3>{name.trim() || "Untitled pot"}</h3>
+              <div className="avatar-stack">
+                {memberList.all.slice(0, 6).map((a) => (
+                  <Avatar key={a} address={a} size={26} />
+                ))}
+                <span className="fine">
+                  {n} member{n === 1 ? "" : "s"}
+                </span>
+              </div>
+            </div>
+            <dl className="preview-rules">
+              <div>
+                <dt>
+                  <UsersThree size={16} /> Decisions
+                </dt>
+                <dd>
+                  {t} of {Math.max(1, n)}
+                </dd>
+              </div>
+              <div>
+                <dt>
+                  <Robot size={16} /> Agent
+                </dt>
+                <dd>{agent ? `${agentDays} days` : "Off"}</dd>
+              </div>
+              {agent && (
+                <>
+                  <div>
+                    <dt>
+                      <Coins size={16} /> Per payment
+                    </dt>
+                    <dd>{perTx || 0} tUSD8</dd>
+                  </div>
+                  <div>
+                    <dt>
+                      <CalendarBlank size={16} /> Per day
+                    </dt>
+                    <dd>{daily || 0} tUSD8</dd>
+                  </div>
+                  <div>
+                    <dt>
+                      <Storefront size={16} /> Merchants
+                    </dt>
+                    <dd>{merchants.length}</dd>
+                  </div>
+                </>
+              )}
+              <div>
+                <dt>
+                  <HourglassMedium size={16} /> Ends in
+                </dt>
+                <dd>{days === 1 ? "1 day" : `${days} days`}</dd>
+              </div>
+            </dl>
+            <p className="preview-words">
+              {agent
+                ? `Members ask in plain words. Up to ${perTx || 0} tUSD8 per payment and ${daily || 0} a day go out at once to the ${merchants.length} allowed merchant${merchants.length === 1 ? "" : "s"}. Anything else needs ${t} approval${t === 1 ? "" : "s"}.`
+                : `Every payment needs ${t} approval${t === 1 ? "" : "s"}.`}{" "}
+              Any member can pause the agent instantly.
+            </p>
+            {problems.length > 0 && (
+              <div className="notice warn">
+                {problems.map((p) => (
+                  <span key={p}>{p}</span>
+                ))}
+              </div>
+            )}
+            {state.error && <div className="notice bad">{state.error}</div>}
+            {!net.factory && <div className="notice warn">No PotFactory is configured on {net.label}.</div>}
+            <button className="btn big block" disabled={!ready || Boolean(state.busy)} onClick={create}>
+              {state.busy ?? (isConnected ? "Create pot" : "Connect your wallet first")}
+            </button>
+            <p className="fine center">One transaction on {net.chain.name}.</p>
+          </div>
+        </aside>
       </div>
     </main>
   );
