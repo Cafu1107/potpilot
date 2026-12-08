@@ -2,7 +2,7 @@
 
 import { Avatar } from "@/components/Avatar";
 import { InviteButton, InviteWelcome } from "@/components/Invite";
-import { ArrowUpRight, CheckCircle, CircleNotch, PaperPlaneRight, Prohibit, UsersThree, XCircle } from "@phosphor-icons/react";
+import { ArrowDownLeft, ArrowUpRight, CaretDown, Check, CheckCircle, CircleNotch, GasPump, Pause as PauseIcon, PaperPlaneRight, Prohibit, Robot, Scales, UsersThree, Wallet, XCircle } from "@phosphor-icons/react";
 
 import { authorizationWindow, checkoutTypedData, erc20Abi, txUrl } from "@aevum-kit/aevum";
 import { useQuery } from "@tanstack/react-query";
@@ -86,16 +86,17 @@ export default function PotPage() {
       </section>
 
       <div className="pot-layout">
+        {/* On phones both columns merge and the slots reorder: agent, money, votes, rules, then the rest. */}
         <div className="stack">
-          {!d.closed && <AskAgent pot={pot} d={d} isMember={isMember} agentLive={agentLive} />}
-          <Proposals pot={pot} d={d} isMember={isMember} />
-          {isMember && !d.closed && <ProposeForm pot={pot} d={d} />}
-          <Activity pot={pot} />
+          {!d.closed && <div className="slot m1"><AskAgent pot={pot} d={d} isMember={isMember} agentLive={agentLive} /></div>}
+          <div className="slot m3"><Proposals pot={pot} d={d} isMember={isMember} /></div>
+          {isMember && !d.closed && <div className="slot m5"><ProposeForm pot={pot} d={d} /></div>}
+          <div className="slot m6"><Activity pot={pot} /></div>
         </div>
         <div className="stack">
-          {d.closed ? <Refund pot={pot} d={d} /> : isMember && <Deposit pot={pot} />}
-          <Rules pot={pot} d={d} isMember={isMember} ended={ended} />
-          <Members pot={pot} d={d} />
+          {(d.closed || isMember) && <div className="slot m2">{d.closed ? <Refund pot={pot} d={d} /> : <Deposit pot={pot} />}</div>}
+          <div className="slot m4"><Rules pot={pot} d={d} isMember={isMember} ended={ended} /></div>
+          <div className="slot m7"><Members pot={pot} d={d} /></div>
         </div>
       </div>
     </Shell>
@@ -109,15 +110,20 @@ function Shell({ children }: { children: React.ReactNode }) {
 function TxLine({ state, hash }: { state: TxState; hash?: Hash }) {
   const { net } = useNetwork();
   if (state.status === "idle") return null;
-  if (state.status === "busy") return <div className="notice">{state.label}</div>;
+  if (state.status === "busy")
+    return (
+      <div className="notice busy">
+        <CircleNotch size={16} className="spin" /> {state.label}
+      </div>
+    );
   if (state.status === "error") return <div className="notice bad">{state.error}</div>;
   const h = hash ?? state.hash;
   return (
     <div className="notice good">
       <span>{state.label}</span>
       {h && net.hasExplorer && (
-        <a href={txUrl(h)} target="_blank" rel="noreferrer" className="fine">
-          View transaction ↗
+        <a href={txUrl(h)} target="_blank" rel="noreferrer" className="tx-link">
+          View transaction <ArrowUpRight size={12} weight="bold" />
         </a>
       )}
     </div>
@@ -312,27 +318,43 @@ function Proposals({ pot, d, isMember }: { pot: Address; d: Pot; isMember: boole
           {d.threshold} approval{d.threshold === 1 ? "" : "s"} needed · open 3 days
         </span>
       </div>
-      {open.length === 0 && <p className="fine" style={{ marginTop: 10 }}>Nothing waiting for a vote.</p>}
+      {open.length === 0 && <p className="empty-line">Nothing waiting for a vote. Bigger payments the agent can&apos;t make on its own show up here.</p>}
       <div className="proposals">
         {open.map((p) => (
           <div key={p.id} className="proposal">
             <div className="proposal-main">
               <strong>{describe(p)}</strong>
-              {p.memo && <span className="fine">“{p.memo}”</span>}
-              <span className="fine">
-                #{p.id} by {sameAddress(p.proposer, d.agent) ? "the agent" : who(p.proposer, me)} · {timeLeft(p.expiresAt)}
+              {p.memo && <span className="proposal-memo">{p.memo}</span>}
+              <span className="proposal-meta">
+                {sameAddress(p.proposer, d.agent) ? (
+                  <span className="by-agent">
+                    <Robot size={14} weight="duotone" /> Proposed by the agent
+                  </span>
+                ) : (
+                  <span>Proposed by {who(p.proposer, me)}</span>
+                )}
+                <span>{timeLeft(p.expiresAt)}</span>
               </span>
             </div>
             <div className="proposal-votes">
-              <span className="votes">
-                {p.approvals}/{d.threshold}
+              <span className="pips" role="img" aria-label={`${p.approvals} of ${d.threshold} approvals`}>
+                {Array.from({ length: d.threshold }, (_, k) => (
+                  <span key={k} className={k < p.approvals ? "on" : ""} />
+                ))}
+                <span className="pips-num">
+                  {p.approvals}/{d.threshold}
+                </span>
               </span>
               {isMember && !p.iApproved && (
                 <button className="btn small" disabled={tx.busy} onClick={() => void act("approve", p.id)}>
-                  Approve
+                  <Check size={14} weight="bold" /> Approve
                 </button>
               )}
-              {isMember && p.iApproved && <span className="fine">You approved</span>}
+              {isMember && p.iApproved && (
+                <span className="you-approved">
+                  <CheckCircle size={14} weight="fill" /> You approved
+                </span>
+              )}
               {me && sameAddress(p.proposer, me) && (
                 <button className="btn small ghost" disabled={tx.busy} onClick={() => void act("cancel", p.id)}>
                   Cancel
@@ -341,17 +363,20 @@ function Proposals({ pot, d, isMember }: { pot: Address; d: Pot; isMember: boole
             </div>
           </div>
         ))}
-        {past.map((p) => (
-          <div key={p.id} className="proposal past">
-            <div className="proposal-main">
-              <span>{describe(p)}</span>
-              <span className="fine">
-                #{p.id} · {p.executed ? "done" : p.cancelled ? "cancelled" : "expired"}
-              </span>
-            </div>
-          </div>
-        ))}
       </div>
+      {past.length > 0 && (
+        <details className="past-list">
+          <summary>
+            Past decisions ({past.length}) <CaretDown size={12} weight="bold" />
+          </summary>
+          {past.map((p) => (
+            <div key={p.id} className="past-row">
+              <span>{describe(p)}</span>
+              <span className={`past-status ${p.executed ? "done" : ""}`}>{p.executed ? "Ran" : p.cancelled ? "Cancelled" : "Expired"}</span>
+            </div>
+          ))}
+        </details>
+      )}
       <TxLine state={tx.state} />
     </div>
   );
@@ -398,7 +423,8 @@ function ProposeForm({ pot, d }: { pot: Address; d: Pot }) {
   return (
     <details className="card">
       <summary>
-        <h2 style={{ display: "inline" }}>Propose something to the group</h2>
+        <h2>Propose something to the group</h2>
+        <CaretDown size={16} weight="bold" className="caret" />
       </summary>
       <div className="form" style={{ marginTop: 14 }}>
         <label>
@@ -474,7 +500,8 @@ function Deposit({ pot }: { pot: Address }) {
   const { writeContractAsync } = useWriteContract();
   const { signTypedDataAsync } = useSignTypedData();
   const tx = useTx();
-  const [amount, setAmount] = useState("5");
+  const [amount, setAmount] = useState("1");
+  const [method, setMethod] = useState<"standard" | "gasless">("standard");
   const relay = useQuery({
     queryKey: ["relay-info", net.chain.id],
     queryFn: async () => (await (await fetch(`/api/relay?chainId=${net.chain.id}`)).json()) as { enabled: boolean },
@@ -535,23 +562,40 @@ function Deposit({ pot }: { pot: Address }) {
     }
   }
 
+  const gaslessOn = Boolean(relay.data?.enabled);
+  const disabled = tx.busy || units === 0n || tooMuch || (method === "gasless" && !gaslessOn);
   return (
-    <div className="card form">
-      <h2>Add money</h2>
-      <p className="sub">You have {money(bal.data as bigint | undefined)}. What you put in decides your share of any refund.</p>
-      <label>
-        <span>Amount (tUSD8)</span>
-        <input className="field" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
-      </label>
-      {tooMuch && <div className="notice warn">That&apos;s more than you have.</div>}
-      <div className="two">
-        <button className="btn" disabled={tx.busy || units === 0n || tooMuch} onClick={() => void standard()}>
-          Deposit
+    <div className="card form deposit">
+      <div className="section-head">
+        <h2>Add money</h2>
+        <span className="wallet-bal">
+          <Wallet size={14} /> {money(bal.data as bigint | undefined)}
+        </span>
+      </div>
+      <p className="sub">What you put in decides your share of any refund.</p>
+      <span className="suffix-field">
+        <input className="field amount" inputMode="decimal" aria-label="Amount in tUSD8" value={amount} onChange={(e) => setAmount(e.target.value)} />
+        <em>tUSD8</em>
+      </span>
+      {tooMuch && <span className="field-error">That&apos;s more than you have.</span>}
+      <div className="segmented full" role="radiogroup" aria-label="How to deposit">
+        <button type="button" role="radio" aria-checked={method === "standard"} onClick={() => setMethod("standard")}>
+          <Wallet size={15} /> Standard
         </button>
-        <button className="btn secondary" disabled={tx.busy || units === 0n || tooMuch || !relay.data?.enabled} onClick={() => void gasless()} title={relay.data?.enabled ? "Sign only; the app pays the gas" : "Gasless deposits are off on this network"}>
-          Gasless deposit
+        <button type="button" role="radio" aria-checked={method === "gasless"} disabled={!gaslessOn} onClick={() => setMethod("gasless")}>
+          <GasPump size={15} /> Gasless
         </button>
       </div>
+      <p className="fine">
+        {method === "standard"
+          ? "You pay a little tQDAY for gas. The first time, your wallet asks to approve tUSD8, then to deposit."
+          : gaslessOn
+            ? "You only sign a message. Our relayer sends it and pays the gas (EIP-3009)."
+            : "Gasless deposits are off on this network."}
+      </p>
+      <button className="btn block" disabled={disabled} onClick={() => void (method === "standard" ? standard() : gasless())}>
+        {method === "standard" ? `Deposit ${amount || 0} tUSD8` : `Sign and deposit ${amount || 0} tUSD8`}
+      </button>
       <TxLine state={tx.state} />
     </div>
   );
@@ -598,7 +642,7 @@ function Rules({ pot, d, isMember, ended }: { pot: Address; d: Pot; isMember: bo
         <h2>Rules (on-chain)</h2>
         {isMember && !d.closed && !d.paused && (
           <button
-            className="btn small warn"
+            className="btn small warn-outline"
             disabled={tx.busy}
             title="Stops the agent at once. Unpausing needs a group vote."
             onClick={() =>
@@ -696,6 +740,7 @@ function Activity({ pot }: { pot: Address }) {
       case "deposit":
         return (
           <>
+            <span className="act-icon in"><ArrowDownLeft size={14} weight="bold" /></span>
             <span>
               <strong>{who(x.who, me)}</strong> added money
             </span>
@@ -705,6 +750,7 @@ function Activity({ pot }: { pot: Address }) {
       case "spent":
         return (
           <>
+            <span className="act-icon out">{x.byAgent ? <Robot size={14} weight="bold" /> : <Scales size={14} weight="bold" />}</span>
             <span>
               {x.byAgent ? <span className="tag agent">agent</span> : <span className="tag">vote</span>} Paid <strong>{who(x.to)}</strong>
               {x.memo && <span className="fine"> · {x.memo}</span>}
@@ -714,12 +760,22 @@ function Activity({ pot }: { pot: Address }) {
         );
       case "paused":
         return (
-          <span>
-            <strong>{who(x.who, me)}</strong> paused the agent
-          </span>
+          <>
+            <span className="act-icon warn"><PauseIcon size={14} weight="bold" /></span>
+            <span>
+              <strong>{who(x.who, me)}</strong> paused the agent
+            </span>
+            <span />
+          </>
         );
       case "executed":
-        return <span>Group decision #{String(x.id)} ran: {KINDS[x.kind]}</span>;
+        return (
+          <>
+            <span className="act-icon"><UsersThree size={14} weight="bold" /></span>
+            <span>Group decision ran: {KINDS[x.kind]}</span>
+            <span />
+          </>
+        );
     }
   };
   return (
@@ -735,8 +791,8 @@ function Activity({ pot }: { pot: Address }) {
           <div key={`${x.tx}-${i}`} className="activity-row">
             {line(x)}
             {net.hasExplorer && (
-              <a className="fine" href={txUrl(x.tx)} target="_blank" rel="noreferrer" aria-label="Transaction">
-                ↗
+              <a href={txUrl(x.tx)} target="_blank" rel="noreferrer" aria-label="View transaction" className="act-link">
+                <ArrowUpRight size={14} weight="bold" />
               </a>
             )}
           </div>
