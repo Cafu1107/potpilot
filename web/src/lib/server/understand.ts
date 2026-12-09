@@ -83,7 +83,15 @@ export async function understand(text: string, merchants: Candidate[]): Promise<
   const g = gemini();
   if (g) {
     try {
-      return await withGemini(g, text, merchants);
+      try {
+        return await withGemini(g, text, merchants);
+      } catch (e) {
+        // A slow first call (timeout) or a server hiccup gets one more try before the rules take over.
+        const transient = (e instanceof Error && e.name === "AbortError") || (e instanceof GeminiApiError && e.status >= 500);
+        if (!transient) throw e;
+        console.warn("[agent] Gemini slow or unavailable, retrying once");
+        return await withGemini(g, text, merchants);
+      }
     } catch (e) {
       if (e instanceof GeminiApiError) console.error(`[agent] Gemini error ${e.status}${e.status === 429 ? " (rate limit)" : ""}, using rules`);
       else console.error("[agent] Gemini call failed, using rules", e);
