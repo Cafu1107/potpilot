@@ -126,7 +126,9 @@ export async function arenaStatus() {
   const merchantBal = await Promise.all([museum, pizza].map((a) => client.readContract({ address: tk, abi: erc20Abi, functionName: "balanceOf", args: [a] })));
   const pot = await latestPot();
   const running = pot ? !(await read<boolean>(pot, "closed")) : false;
-  const funds = balances.reduce((a, b) => a + b, 0n) + merchantBal.reduce((a, b) => a + b, 0n);
+  // A run someone left half way still holds its deposits; resuming it gets them back, so they count.
+  const inPot = pot && running ? await read<bigint>(pot, "balance") : 0n;
+  const funds = balances.reduce((a, b) => a + b, 0n) + merchantBal.reduce((a, b) => a + b, 0n) + inPot;
   return {
     ready: true as const,
     latest: pot ?? null,
