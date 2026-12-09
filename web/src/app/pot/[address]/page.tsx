@@ -2,7 +2,7 @@
 
 import { Avatar } from "@/components/Avatar";
 import { InviteButton, InviteWelcome } from "@/components/Invite";
-import { ArrowDownLeft, ArrowUpRight, CaretDown, Check, CheckCircle, CircleNotch, GasPump, Pause as PauseIcon, PaperPlaneRight, Prohibit, Robot, Scales, UsersThree, Wallet, XCircle } from "@phosphor-icons/react";
+import { ArrowDownLeft, ArrowUpRight, CaretDown, Check, CheckCircle, CircleNotch, GasPump, Pause as PauseIcon, PaperPlaneRight, Prohibit, Lightning, Robot, Scales, ShieldCheck, UsersThree, Wallet, XCircle } from "@phosphor-icons/react";
 
 import { authorizationWindow, checkoutTypedData, erc20Abi, txUrl } from "@aevum-kit/aevum";
 import { useQuery } from "@tanstack/react-query";
@@ -668,6 +668,15 @@ function Rules({ pot, d, isMember, ended }: { pot: Address; d: Pot; isMember: bo
         <dd>{d.agent === "0x0000000000000000000000000000000000000000" ? "none" : `${short(d.agent)} until ${when(d.agentExpiry)}`}</dd>
         <dt>Ends</dt>
         <dd>{when(d.endsAt)}</dd>
+        <dt>Tripwire</dt>
+        <dd>
+          <span className="strikes inline" title="Agent payments the contract refused. At 3 it pauses the agent by itself.">
+            {[1, 2, 3].map((n) => (
+              <i key={n} className={n <= d.strikes ? "on" : ""} />
+            ))}
+            <span className="fine">{d.strikes} of 3 strikes</span>
+          </span>
+        </dd>
       </dl>
       <div className="progress" style={{ marginTop: 14 }} aria-label="Agent budget used today">
         <span style={{ width: `${used}%` }} />
@@ -764,6 +773,27 @@ function Activity({ pot }: { pot: Address }) {
             <span className="act-icon warn"><PauseIcon size={14} weight="bold" /></span>
             <span>
               <strong>{who(x.who, me)}</strong> paused the agent
+            </span>
+            <span />
+          </>
+        );
+      case "blocked":
+        return (
+          <>
+            <span className="act-icon warn"><ShieldCheck size={14} weight="bold" /></span>
+            <span>
+              Refused on-chain: agent tried to pay <strong>{who(x.to)}</strong> {money(x.amount)}
+              <span className="fine"> · {x.reason === 1 ? "not an allowed merchant" : x.reason === 2 ? "over the per-payment cap" : "over today's budget"} · strike {x.strikes}</span>
+            </span>
+            <span />
+          </>
+        );
+      case "tripped":
+        return (
+          <>
+            <span className="act-icon warn"><Lightning size={14} weight="bold" /></span>
+            <span>
+              <strong>Tripwire:</strong> 3 refused payments, the contract paused the agent
             </span>
             <span />
           </>

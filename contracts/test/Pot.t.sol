@@ -142,26 +142,68 @@ contract PotTest is Test {
         assertEq(pot.agentRemainingToday(), DAILY - 8e6);
     }
 
-    function test_agentPay_rejectsEverythingOutsideTheRules() public {
+    function test_agentPay_refusesEverythingOutsideTheRules_asStrikes() public {
         vm.startPrank(agent);
-        vm.expectRevert(abi.encodeWithSelector(Pot.MerchantNotAllowed.selector, stranger));
-        pot.agentPay(keccak256("a"), stranger, 1e6, "send it all to me");
+        vm.expectEmit(true, true, false, true, address(pot));
+        emit Pot.Blocked(keccak256("a"), stranger, 1e6, pot.BLOCK_MERCHANT(), 1);
+        assertFalse(pot.agentPay(keccak256("a"), stranger, 1e6, "send it all to me"));
 
-        vm.expectRevert(abi.encodeWithSelector(Pot.OverPerTxCap.selector, PER_TX + 1, PER_TX));
-        pot.agentPay(keccak256("b"), museum, PER_TX + 1, "");
+        vm.expectEmit(true, true, false, true, address(pot));
+        emit Pot.Blocked(keccak256("b"), museum, PER_TX + 1, pot.BLOCK_PER_TX(), 2);
+        assertFalse(pot.agentPay(keccak256("b"), museum, PER_TX + 1, ""));
+        assertEq(pot.strikes(), 2);
+        assertFalse(pot.paused());
 
-        pot.agentPay(keccak256("c"), museum, 10e6, "");
-        pot.agentPay(keccak256("d"), museum, 10e6, "");
-        vm.expectRevert(abi.encodeWithSelector(Pot.OverDailyCap.selector, 10e6, 5e6));
-        pot.agentPay(keccak256("e"), museum, 10e6, "");
-
-        vm.expectRevert(abi.encodeWithSelector(Pot.PaymentIdUsed.selector, keccak256("c")));
-        pot.agentPay(keccak256("c"), museum, 1e6, "retry");
+        assertTrue(pot.agentPay(keccak256("c"), museum, 10e6, ""));
+        assertTrue(pot.agentPay(keccak256("d"), museum, 10e6, ""));
+        vm.expectEmit(true, true, false, true, address(pot));
+        emit Pot.Blocked(keccak256("e"), museum, 10e6, pot.BLOCK_DAILY(), 3);
+        vm.expectEmit(false, false, false, true, address(pot));
+        emit Pot.Tripped(3);
+        assertFalse(pot.agentPay(keccak256("e"), museum, 10e6, ""));
         vm.stopPrank();
+
+        // nothing moved for the refused ones; only the two good payments did
+        assertEq(token.balanceOf(stranger), 0);
+        assertEq(token.balanceOf(museum), 20e6);
 
         vm.prank(alice);
         vm.expectRevert(Pot.NotAgent.selector);
         pot.agentPay(keccak256("f"), museum, 1e6, "");
+    }
+
+    function test_tripwire_thirdStrikePausesTheAgent_voteClearsIt() public {
+        vm.startPrank(agent);
+        pot.agentPay(keccak256("x1"), stranger, 5e6, "attack 1");
+        pot.agentPay(keccak256("x2"), stranger, 5e6, "attack 2");
+        pot.agentPay(keccak256("x3"), stranger, 5e6, "attack 3");
+        assertTrue(pot.paused());
+        assertEq(pot.strikes(), 3);
+        // a locked-out agent can't pay, even inside the rules, and can't open proposals
+        vm.expectRevert(Pot.PotPaused.selector);
+        pot.agentPay(keccak256("ok"), museum, 1e6, "");
+        vm.expectRevert(Pot.PotPaused.selector);
+        pot.propose(Pot.Kind.Pay, museum, 1e6, 0, "");
+        vm.stopPrank();
+
+        vm.prank(alice);
+        pot.propose(Pot.Kind.Unpause, address(0), 0, 0, "new agent key installed");
+        vm.prank(bob);
+        pot.approve(0);
+        assertFalse(pot.paused());
+        assertEq(pot.strikes(), 0);
+    }
+
+    function test_agentPay_reusedIdAndRetriesStillRevert() public {
+        vm.startPrank(agent);
+        pot.agentPay(keccak256("c"), museum, 1e6, "");
+        vm.expectRevert(abi.encodeWithSelector(Pot.PaymentIdUsed.selector, keccak256("c")));
+        pot.agentPay(keccak256("c"), museum, 1e6, "retry");
+        // a refused id is spent too, so an attacker can't replay it to farm strikes on the same request
+        pot.agentPay(keccak256("bad"), stranger, 1e6, "");
+        vm.expectRevert(abi.encodeWithSelector(Pot.PaymentIdUsed.selector, keccak256("bad")));
+        pot.agentPay(keccak256("bad"), stranger, 1e6, "");
+        vm.stopPrank();
     }
 
     function test_agentPay_dailyCapResetsNextDay() public {
@@ -341,12 +383,13 @@ contract PotTest is Test {
         vm.startPrank(agent);
         for (uint256 i; i < amounts.length; ++i) {
             uint256 a = bound(amounts[i], 1, PER_TX);
-            try pot.agentPay(keccak256(abi.encode(i)), museum, a, "") {
-                spent += a;
+            try pot.agentPay(keccak256(abi.encode(i)), museum, a, "") returns (bool paid) {
+                if (paid) spent += a;
             } catch {}
         }
         vm.stopPrank();
         assertLe(spent, DAILY);
         assertEq(token.balanceOf(museum), spent);
+        assertLe(pot.strikes(), pot.MAX_STRIKES());
     }
 }

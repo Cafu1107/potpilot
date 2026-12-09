@@ -32,6 +32,9 @@ interface IERC3009 {
 /// @dev The agent is a scoped session key: it can call `agentPay` and propose payments, nothing else.
 ///      Every rule is enforced here, so a prompt-injected or compromised agent can at worst spend one day's
 ///      cap at allowed merchants, and any single member can stop even that.
+///      Tripwire: an agent payment that breaks a rule does not just revert. It is refused on-chain, recorded
+///      as a strike (`Blocked`), and on the third strike the pot pauses the agent by itself (`Tripped`), so a
+///      hijacked agent is locked out before any human has noticed. Unpausing (a group vote) clears the strikes.
 contract Pot is ReentrancyGuard {
     using SafeERC20 for IERC20;
 
@@ -77,6 +80,13 @@ contract Pot is ReentrancyGuard {
     uint256 public constant MAX_MEMBERS = 20;
     uint64 public constant PROPOSAL_TTL = 3 days;
     uint256 public constant MAX_MEMO = 140;
+    /// @notice Refused agent payments before the pot pauses the agent by itself.
+    uint8 public constant MAX_STRIKES = 3;
+
+    /// @notice Why an agent payment was refused (see `Blocked`).
+    uint8 public constant BLOCK_MERCHANT = 1; // not on the group's merchant list
+    uint8 public constant BLOCK_PER_TX = 2; // over the per-payment cap
+    uint8 public constant BLOCK_DAILY = 3; // over what is left of today's budget
 
     // ---------- state ----------
 
@@ -100,6 +110,8 @@ contract Pot is ReentrancyGuard {
 
     uint64 public endsAt;
     bool public paused;
+    /// @notice Agent payments refused since the last unpause. At `MAX_STRIKES` the agent is paused.
+    uint8 public strikes;
     bool public closed;
 
     mapping(address => uint256) public deposited;
@@ -128,6 +140,10 @@ contract Pot is ReentrancyGuard {
         uint256 amount2,
         string memo
     );
+    /// @notice The agent tried to pay outside the rules. Nothing moved; it counts as a strike.
+    event Blocked(bytes32 indexed ref, address indexed merchant, uint256 amount, uint8 reason, uint8 strikes);
+    /// @notice The agent hit `MAX_STRIKES` refused payments and the pot paused it by itself.
+    event Tripped(uint8 strikes);
     event Approved(uint256 indexed id, address indexed member, uint8 approvals);
     event Executed(uint256 indexed id, Kind kind);
     event Cancelled(uint256 indexed id);
@@ -150,9 +166,6 @@ contract Pot is ReentrancyGuard {
     error PotNotClosed();
     error PotEnded();
     error AgentExpired();
-    error MerchantNotAllowed(address merchant);
-    error OverPerTxCap(uint256 amount, uint256 cap);
-    error OverDailyCap(uint256 amount, uint256 remaining);
     error PaymentIdUsed(bytes32 id);
     error ZeroAmount();
     error ZeroAddress();
@@ -247,37 +260,56 @@ contract Pot is ReentrancyGuard {
     // ---------- the agent ----------
 
     /// @notice The agent pays an allowed merchant on its own, inside the group's limits.
+    /// @dev A payment to a merchant that is not allowed, or over the per-payment cap or today's budget, is not
+    ///      reverted: it is refused, nothing moves, and it is recorded as a strike (`Blocked`) so the attempt stays
+    ///      visible on-chain. The third strike pauses the agent (`Tripped`). Everything else (wrong caller,
+    ///      paused, expired, reused id, empty pot) still reverts.
     /// @param paymentId An id the agent picks per request (for example a hash of the request). Reusing it reverts,
     ///        so a retried request can never pay twice.
+    /// @return paid True if the money moved, false if the payment was refused as a strike.
     function agentPay(bytes32 paymentId, address merchant, uint256 amount, string calldata memo)
         external
         notClosed
         nonReentrant
+        returns (bool paid)
     {
         if (msg.sender != agent || agent == address(0)) revert NotAgent();
         if (paused) revert PotPaused();
         if (block.timestamp >= endsAt) revert PotEnded();
         if (block.timestamp >= agentExpiry) revert AgentExpired();
-        if (!isMerchant[merchant]) revert MerchantNotAllowed(merchant);
         if (amount == 0) revert ZeroAmount();
-        if (amount > perTxCap) revert OverPerTxCap(amount, perTxCap);
         if (bytes(memo).length > MAX_MEMO) revert MemoTooLong();
         if (usedPaymentId[paymentId]) revert PaymentIdUsed(paymentId);
+        usedPaymentId[paymentId] = true;
 
         uint256 today = block.timestamp / 1 days;
         if (today != spendDay) {
             spendDay = today;
             spentToday = 0;
         }
-        uint256 remaining = dailyCap - spentToday;
-        if (amount > remaining) revert OverDailyCap(amount, remaining);
+
+        uint8 reason;
+        if (!isMerchant[merchant]) reason = BLOCK_MERCHANT;
+        else if (amount > perTxCap) reason = BLOCK_PER_TX;
+        else if (amount > (dailyCap > spentToday ? dailyCap - spentToday : 0)) reason = BLOCK_DAILY;
+        if (reason != 0) {
+            uint8 s = strikes + 1;
+            strikes = s;
+            emit Blocked(paymentId, merchant, amount, reason, s);
+            if (s >= MAX_STRIKES) {
+                paused = true;
+                emit Tripped(s);
+            }
+            return false;
+        }
+
         uint256 bal = token.balanceOf(address(this));
         if (amount > bal) revert InsufficientBalance(amount, bal);
 
         spentToday += amount;
-        usedPaymentId[paymentId] = true;
         emit Spent(paymentId, merchant, amount, true, memo);
         token.safeTransfer(merchant, amount);
+        return true;
     }
 
     /// @notice How much the agent may still spend today.
@@ -374,6 +406,7 @@ contract Pot is ReentrancyGuard {
             _setAgent(p.target, uint64(p.amount));
         } else if (k == Kind.Unpause) {
             paused = false;
+            strikes = 0;
             emit Unpaused();
         } else {
             _close();

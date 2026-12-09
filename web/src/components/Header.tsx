@@ -11,6 +11,7 @@ import { useNetwork } from "@/lib/network";
 const links = [
   { href: "/", label: "My pots" },
   { href: "/new", label: "New pot" },
+  { href: "/arena", label: "Live arena" },
   { href: "/how", label: "How it works" },
 ];
 

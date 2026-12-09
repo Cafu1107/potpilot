@@ -45,10 +45,13 @@ export default function Home() {
             ) : (
               <ConnectButton label="Connect wallet" />
             )}
-            <Link className="btn big ghost" href="/how">
-              How it works
+            <Link className="btn big ghost" href="/arena">
+              Watch it live, no wallet
             </Link>
           </div>
+          <p className="fine hero-note">
+            The <Link href="/arena">live arena</Link> runs a real pot on Aevum testnet with bot members and three attacks. <Link href="/how">How it works</Link>
+          </p>
         </div>
         <AgentDemo />
       </section>
