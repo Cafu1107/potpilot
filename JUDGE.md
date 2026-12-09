@@ -6,7 +6,7 @@ outside them it can only open a vote. If the agent misbehaves anyway, the contra
 
 ## 1. Watch it run (no wallet, 2 minutes)
 
-Open **https://potpilot-iota.vercel.app/arena** and press **Run it live**.
+Open **https://potpilot-iota.vercel.app/arena** and press **Run it live**. No time? The same run is in the [2:50 demo video](https://youtu.be/FAUSQt2PkwQ).
 
 Bots (Ada, Ben, Cem) create a fresh pot on Aevum testnet and you watch, with an explorer link for every
 transaction:

@@ -25,7 +25,7 @@ Built for the **QDay Aevum Builder Challenge #1** on **Aevum testnet** (chain 44
 | PotFactory | [`0x8f7a71894915ce01dA23005B2bF85Df128d952Ed`](https://explorer-test.qday.info/address/0x8f7a71894915ce01dA23005B2bF85Df128d952Ed) (source verified on the explorer) · deploy tx [`0xd40c1a…23ee`](https://explorer-test.qday.info/tx/0xd40c1abb1d8182656beec5f84bbfa2effbe494f2682be473f5ce88c877c623ee) · block 5290583 |
 | Live arena | **https://potpilot-iota.vercel.app/arena** (no wallet needed) · first run: pot [`0xBB8BeF…2379`](https://explorer-test.qday.info/address/0xBB8BeFde215E615009003842734c2c1d8e912379), [all its transactions](#live-on-aevum-testnet) |
 | Live app | **https://potpilot-iota.vercel.app** (Aevum testnet; add the network in your wallet, get test tokens with `/faucet` in the QDay Discord) |
-| Demo video | _TBD_ |
+| Demo video | [youtu.be/FAUSQt2PkwQ](https://youtu.be/FAUSQt2PkwQ) (2:50, silent with captions, a real arena run) |
 
 ## Why
 
