@@ -3,7 +3,8 @@ import { MAX_LOG_RANGE } from "./chain";
 
 export interface ChunkedLogsArgs<E extends AbiEvent> {
   address: Address;
-  event: E;
+  /** Leave out to get every log of `address` (decode them with viem's parseEventLogs). */
+  event?: E;
   args?: Record<string, unknown>;
   fromBlock: bigint;
   toBlock?: bigint;
