@@ -1,0 +1,29 @@
+version: 2
+updates:
+  # JavaScript packages of the whole pnpm workspace (web, examples, packages/aevum).
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      # RainbowKit 2 needs wagmi 2; move both together by hand.
+      - dependency-name: wagmi
+        update-types: [version-update:semver-major]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # forge-std and OpenZeppelin under contracts/lib.
+  - package-ecosystem: gitsubmodule
+    directory: /
+    schedule:
+      interval: monthly
