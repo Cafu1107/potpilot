@@ -245,4 +245,13 @@ contract PotInvariantTest is Test {
         assertLe(owed, token.balanceOf(address(pot)), "refunds owed exceed the balance");
         assertLe(owed + handler.ghostRefunded(), pot.refundPool(), "refunds exceed the pool");
     }
+
+    /// @notice Once every member who put money in has been refunded, the pot is empty: no dust is locked.
+    function invariant_nothingLockedAfterAllRefunds() public view {
+        if (!pot.closed()) return;
+        for (uint256 i; i < 3; ++i) {
+            if (pot.deposited(members[i]) != 0 && !pot.refunded(members[i])) return;
+        }
+        assertEq(token.balanceOf(address(pot)), 0, "tokens left after every refund");
+    }
 }

@@ -398,6 +398,62 @@ contract PotTest is Test {
         pot.deposit(1e6);
     }
 
+    function test_refunds_lastClaimTakesTheRoundingDust() public {
+        // 60 in, the agent pays 1 unit: 59_999_999 left, which 3 equal members cannot split evenly.
+        vm.prank(agent);
+        pot.agentPay(keccak256("a"), museum, 1, "");
+        vm.prank(alice);
+        uint256 id = pot.propose(Pot.Kind.Close, address(0), 0, 0, "done");
+        vm.prank(bob);
+        pot.approve(id);
+
+        vm.prank(alice);
+        pot.claimRefund();
+        vm.prank(bob);
+        pot.claimRefund();
+        assertEq(pot.refundOf(cem), 20e6 + 1, "the last one gets the remainder");
+        vm.prank(cem);
+        pot.claimRefund();
+        assertEq(token.balanceOf(address(pot)), 0, "nothing stays locked");
+        assertEq(token.balanceOf(alice) + token.balanceOf(bob) + token.balanceOf(cem), 300e6 - 1);
+    }
+
+    function test_refunds_tokensSentAfterClosingAreNotLost() public {
+        vm.prank(alice);
+        uint256 id = pot.propose(Pot.Kind.Close, address(0), 0, 0, "done");
+        vm.prank(bob);
+        pot.approve(id);
+        vm.prank(alice);
+        pot.claimRefund();
+        vm.prank(bob);
+        pot.claimRefund();
+        token.mint(address(pot), 5e6); // someone pays the closed pot by mistake
+        vm.prank(cem);
+        pot.claimRefund();
+        assertEq(token.balanceOf(cem), 100e6 + 5e6);
+        assertEq(token.balanceOf(address(pot)), 0);
+    }
+
+    function test_refunds_membersWhoNeverDepositedGetNothing() public {
+        address[] memory members = new address[](2);
+        members[0] = alice;
+        members[1] = stranger;
+        Pot.Config memory c = _config();
+        c.members = members;
+        c.threshold = 1;
+        Pot p = factory.createPot(c);
+        vm.startPrank(alice);
+        token.approve(address(p), type(uint256).max);
+        p.deposit(7e6);
+        p.propose(Pot.Kind.Close, address(0), 0, 0, "done");
+        vm.stopPrank();
+        assertEq(p.refundOf(stranger), 0);
+        assertEq(p.refundOf(alice), 7e6);
+        vm.prank(stranger);
+        vm.expectRevert(Pot.NothingToRefund.selector);
+        p.claimRefund();
+    }
+
     function test_closeEarly_byVote() public {
         vm.prank(alice);
         uint256 id = pot.propose(Pot.Kind.Close, address(0), 0, 0, "trip cancelled");

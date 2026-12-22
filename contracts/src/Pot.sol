@@ -460,10 +460,23 @@ contract Pot is ReentrancyGuard {
         _close();
     }
 
-    /// @notice What `member` gets back once the pot is closed.
+    /// @notice What `member` gets back once the pot is closed: their share of `refundPool`, in proportion to what
+    ///         they deposited. The last depositor to claim gets everything still in the pot instead, so the rounding
+    ///         remainder of the shares (and any tokens sent to the pot after it closed) is never locked.
     function refundOf(address member) public view returns (uint256) {
-        if (!closed || refunded[member] || totalDeposited == 0) return 0;
+        if (!closed || refunded[member] || deposited[member] == 0) return 0;
+        if (_lastToClaim(member)) return token.balanceOf(address(this));
         return refundPool * deposited[member] / totalDeposited;
+    }
+
+    /// @dev True if every other member who deposited has already taken their refund.
+    function _lastToClaim(address member) private view returns (bool) {
+        uint256 n = _members.length;
+        for (uint256 i; i < n; ++i) {
+            address m = _members[i];
+            if (m != member && deposited[m] != 0 && !refunded[m]) return false;
+        }
+        return true;
     }
 
     /// @notice Take your share of what was left, in proportion to what you deposited.
