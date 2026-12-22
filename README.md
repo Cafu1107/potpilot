@@ -53,12 +53,26 @@ budget, an event organizer paying a fixed set of vendors.
                               2. LLM (Gemini or Claude) or rules → { merchant #i, amount, memo }
                                  picks by list index, never types an address
                               3. plain code vs live on-chain rules:
-                                   allowed + ≤ cap + ≤ today's budget  ──►  agentPay(paymentId, …)
+                                   allowed + ≤ cap + ≤ daily budget    ──►  agentPay(paymentId, …)
                                    otherwise a valid payment           ──►  propose(Pay, …)
                                                                             re-checks EVERYTHING:
                                                                             allowlist, caps, expiry,
                                                                             pause, paymentId reuse
  members approve in the app  ─────────────────────────────────────────►    approve(id) → runs at M of N
+```
+
+What happens to an agent payment on-chain, including the tripwire:
+
+```mermaid
+flowchart LR
+  A["agentPay(id, merchant, amount)"] --> B{"caller is the agent,<br/>not paused, not expired,<br/>id unused?"}
+  B -- no --> R["revert: nothing recorded"]
+  B -- yes --> C{"merchant allowed,<br/>amount ≤ per-payment cap,<br/>≤ what is left of the last 24 h?"}
+  C -- yes --> P["pay the merchant<br/>(Spent)"]
+  C -- no --> S["refuse, strike +1<br/>(Blocked)"]
+  S --> T{"3 strikes?"}
+  T -- yes --> Z["pause the agent<br/>(Tripped)"]
+  Z --> V["members vote Unpause:<br/>strikes back to 0"]
 ```
 
 ### What the contract enforces (`contracts/src/Pot.sol`)
@@ -101,8 +115,10 @@ improve its products, which is one more reason nothing private goes in.)
 contracts/          Foundry (Shanghai EVM)
   src/Pot.sol         the group wallet + agent rules
   src/PotFactory.sol  creates pots, lists them per member
-  test/Pot.t.sol      21 unit + fuzz tests (incl. the tripwire)
+  test/Pot.t.sol      unit + fuzz tests (incl. the tripwire, midnight, refund remainder)
+  test/PotInvariant.t.sol  invariants over random sequences of every action
   test/fork/          full flow against the real tUSD8 on an Aevum fork
+  slither.config.json static analysis settings, with the reason for each exclusion
 web/                Next.js 16 + wagmi + RainbowKit
   src/app/page.tsx              my pots
   src/app/new/                  create a pot (rules form + plain-words summary)
@@ -113,15 +129,20 @@ web/                Next.js 16 + wagmi + RainbowKit
   src/app/api/relay/            gasless deposits (EIP-3009 relayer)
   src/app/api/arena/            runs the arena one step at a time (each step checks the chain first)
   src/lib/server/arena.ts       the arena's bots; their requests go through the real agent and relayer routes
-  src/lib/server/understand.ts  Gemini / Claude structured output + rule-based fallback
+  src/lib/server/understand.ts  Gemini / Claude structured output, falling back to rules.ts
+  src/lib/server/rules.ts       the rule-based reader (asks instead of guessing an amount)
+  src/lib/activity.ts           activity filters and the CSV statement
+  src/lib/abi.ts                generated from contracts/out by tools/gen-abi.mjs
+  tests/                        node --test: the rule-based reader, filters and CSV
   scripts/e2e-fork.mjs          16-check end-to-end run against a local fork
   scripts/demo-aevum.mjs        the same story with real transactions on Aevum testnet
 packages/aevum/     chain config, tUSD8 helpers, chunked log reader (from the starter kit)
+tools/              Shanghai opcode check, ABI generator
 ```
 
 ## Run it locally (fork of Aevum testnet)
 
-Needs Node 20+, pnpm, [Foundry](https://getfoundry.sh).
+Needs Node 22.18+, pnpm, [Foundry](https://getfoundry.sh).
 
 ```bash
 pnpm install
@@ -197,6 +218,21 @@ sent) and a request signed by a non-member (HTTP 403 before any model call).
 
 Result: 1.50 in, 0.30 paid by the agent, 0.90 paid after a vote, 0.30 refunded, **0.00 to the attacker**.
 Run it yourself at [/arena](https://potpilot-iota.vercel.app/arena): every run creates a fresh pot.
+
+## Since the hackathon
+
+The build the judges saw is the history up to the demo video. After it:
+
+- **Contract:** the daily cap is a rolling 24 hours instead of a UTC day (no full cap at 23:59 and another
+  at 00:01), and the last refund takes the rounding remainder so no token stays locked. These need a new
+  factory deploy; the live factory above still has the hackathon rules.
+- **Checks:** invariant tests over random action sequences, Slither in CI with zero findings, a committed
+  gas snapshot, coverage in the CI summary, and one generated ABI that CI keeps in step with the contracts.
+- **Agent:** the rule-based reader asks for the total instead of paying the wrong number ("4 tickets at 3
+  each", "1e30", a number in a merchant's name), with tests.
+- **App:** a pot's activity loads in one request through the explorer's API (it used to scan the chain
+  1,000 blocks at a time and never finished for older pots), with filters, refunds and a CSV statement;
+  members see which votes are waiting for them.
 
 ## Limits and next steps
 
