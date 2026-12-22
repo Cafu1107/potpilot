@@ -298,6 +298,13 @@ details.card summary { display: flex; align-items: center; justify-content: spac
 details.card summary .caret { color: var(--text-faint); transition: transform 0.25s var(--ease); }
 details[open].card summary .caret { transform: rotate(180deg); }
 .mini { font-size: 14px; font-weight: 600; color: var(--text-muted); margin: 18px 0 8px; }
+.activity-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; }
+.activity-tools .segmented button { padding: 6px 12px; }
+.activity-tools .segmented .fine { font-variant-numeric: tabular-nums; }
+@media (max-width: 560px) {
+  .activity-tools .segmented { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }
+  .activity-tools .segmented button { padding: 6px 4px; flex-direction: column; gap: 0; font-size: 13px; }
+}
 .activity { display: flex; flex-direction: column; margin-top: 8px; }
 .activity-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto 24px; gap: 12px; align-items: center; padding: 11px 0; border-top: 1px solid var(--line); font-size: 14px; }
 .activity-row:first-child { border-top: 0; }

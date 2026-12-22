@@ -2,7 +2,7 @@
 
 import { Avatar } from "@/components/Avatar";
 import { InviteButton, InviteWelcome } from "@/components/Invite";
-import { ArrowDownLeft, ArrowUpRight, CaretDown, Check, CheckCircle, CircleNotch, GasPump, Pause as PauseIcon, PaperPlaneRight, Prohibit, Lightning, Robot, Scales, ShieldCheck, UsersThree, Wallet, XCircle } from "@phosphor-icons/react";
+import { ArrowDownLeft, ArrowUDownLeft, ArrowUpRight, CaretDown, DownloadSimple, Check, CheckCircle, CircleNotch, GasPump, Pause as PauseIcon, PaperPlaneRight, Prohibit, Lightning, Robot, Scales, ShieldCheck, UsersThree, Wallet, XCircle } from "@phosphor-icons/react";
 
 import { authorizationWindow, checkoutTypedData, erc20Abi, txUrl } from "@aevum-kit/aevum";
 import { useQuery } from "@tanstack/react-query";
@@ -17,6 +17,7 @@ import { useTx, type TxState } from "@/components/useTx";
 import { potAbi } from "@/lib/abi";
 import { agentRequestMessage, MAX_REQUEST_CHARS } from "@/lib/agentMessage";
 import { explain } from "@/lib/errors";
+import { activityCsv, blockReason, FILTERS, matches, type ActivityFilter } from "@/lib/activity";
 import { DECIMALS, money, sameAddress, short, timeLeft, when, who } from "@/lib/format";
 import { directory, merchantName } from "@/lib/merchants";
 import { useNetwork, } from "@/lib/network";
@@ -91,7 +92,7 @@ export default function PotPage() {
           {!d.closed && <div className="slot m1"><AskAgent pot={pot} d={d} isMember={isMember} agentLive={agentLive} /></div>}
           <div className="slot m3"><Proposals pot={pot} d={d} isMember={isMember} /></div>
           {isMember && !d.closed && <div className="slot m5"><ProposeForm pot={pot} d={d} /></div>}
-          <div className="slot m6"><Activity pot={pot} /></div>
+          <div className="slot m6"><Activity pot={pot} name={d.name} /></div>
         </div>
         <div className="stack">
           {(d.closed || isMember) && <div className="slot m2">{d.closed ? <Refund pot={pot} d={d} /> : <Deposit pot={pot} />}</div>}
@@ -740,10 +741,28 @@ function Members({ pot, d }: { pot: Address; d: Pot }) {
 
 // ---------------------------------------------------------------- activity
 
-function Activity({ pot }: { pot: Address }) {
+const PAGE = 25;
+
+function Activity({ pot, name }: { pot: Address; name: string }) {
   const { net } = useNetwork();
   const { address: me } = useAccount();
   const a = useActivity(pot, net.deployBlock);
+  const [filter, setFilter] = useState<ActivityFilter>("all");
+  const [shown, setShown] = useState(PAGE);
+  const all = a.data ?? [];
+  const items = all.filter((x) => matches(x, filter));
+  const count = (f: ActivityFilter) => all.filter((x) => matches(x, f)).length;
+
+  function download() {
+    const csv = activityCsv(items, (addr) => merchantName(addr));
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${name.replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "") || "pot"}-${filter}-activity.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
   const line = (x: ActivityItem) => {
     switch (x.type) {
       case "deposit":
@@ -783,7 +802,7 @@ function Activity({ pot }: { pot: Address }) {
             <span className="act-icon warn"><ShieldCheck size={14} weight="bold" /></span>
             <span>
               Refused on-chain: agent tried to pay <strong>{who(x.to)}</strong> {money(x.amount)}
-              <span className="fine"> · {x.reason === 1 ? "not an allowed merchant" : x.reason === 2 ? "over the per-payment cap" : "over today's budget"} · strike {x.strikes}</span>
+              <span className="fine"> · {blockReason(x.reason)} · strike {x.strikes}</span>
             </span>
             <span />
           </>
@@ -796,6 +815,16 @@ function Activity({ pot }: { pot: Address }) {
               <strong>Tripwire:</strong> 3 refused payments, the contract paused the agent
             </span>
             <span />
+          </>
+        );
+      case "refunded":
+        return (
+          <>
+            <span className="act-icon"><ArrowUDownLeft size={14} weight="bold" /></span>
+            <span>
+              <strong>{who(x.who, me)}</strong> took a refund
+            </span>
+            <span className="num">−{money(x.amount)}</span>
           </>
         );
       case "executed":
@@ -814,10 +843,34 @@ function Activity({ pot }: { pot: Address }) {
         <h2>Activity</h2>
         <span className="fine">from the contract&apos;s events</span>
       </div>
+      {all.length > 0 && (
+        <div className="activity-tools">
+          <div className="segmented" role="radiogroup" aria-label="Show">
+            {FILTERS.map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                role="radio"
+                aria-checked={filter === f.id}
+                onClick={() => {
+                  setFilter(f.id);
+                  setShown(PAGE);
+                }}
+              >
+                {f.label} <span className="fine">{count(f.id)}</span>
+              </button>
+            ))}
+          </div>
+          <button type="button" className="btn ghost small" onClick={download} disabled={items.length === 0}>
+            <DownloadSimple size={15} weight="bold" /> CSV
+          </button>
+        </div>
+      )}
       {a.isLoading && <p className="fine" style={{ marginTop: 10 }}>Reading events…</p>}
       {a.data?.length === 0 && <p className="fine" style={{ marginTop: 10 }}>Nothing yet.</p>}
+      {all.length > 0 && items.length === 0 && <p className="fine" style={{ marginTop: 10 }}>Nothing of this kind yet.</p>}
       <div className="activity">
-        {a.data?.slice(0, 25).map((x, i) => (
+        {items.slice(0, shown).map((x, i) => (
           <div key={`${x.tx}-${i}`} className="activity-row">
             {line(x)}
             {net.hasExplorer && (
@@ -828,6 +881,11 @@ function Activity({ pot }: { pot: Address }) {
           </div>
         ))}
       </div>
+      {items.length > shown && (
+        <button type="button" className="btn ghost small" style={{ marginTop: 10 }} onClick={() => setShown((n) => n + PAGE)}>
+          Show {Math.min(PAGE, items.length - shown)} more of {items.length - shown}
+        </button>
+      )}
     </div>
   );
 }
