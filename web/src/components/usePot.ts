@@ -133,6 +133,17 @@ export function useProposals(pot: Address | undefined, count: bigint, me: Addres
   return { ...q, list };
 }
 
+/** Open proposals that `me`, a member, has not approved yet. Empty for non-members and closed pots. */
+export function useWaitingForMe(pot: Address | undefined, count: bigint | undefined, me: Address | undefined, canVote: boolean): ProposalView[] {
+  const props = useProposals(pot, count ?? 0n, me);
+  if (!canVote || !me) return [];
+  return props.list.filter((p) => isOpen(p) && !p.iApproved);
+}
+
+export function isOpen(p: ProposalView, now = Math.floor(Date.now() / 1000)): boolean {
+  return !p.executed && !p.cancelled && now < Number(p.expiresAt);
+}
+
 export type ActivityItem =
   | { type: "deposit"; who: Address; amount: bigint; block: bigint; tx: `0x${string}` }
   | { type: "spent"; to: Address; amount: bigint; byAgent: boolean; memo: string; block: bigint; tx: `0x${string}` }

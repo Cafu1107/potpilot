@@ -11,7 +11,7 @@ import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { getAddress, isAddress, parseUnits, type Address, type Hash } from "viem";
 import { useAccount, useReadContract, useSignMessage, useSignTypedData, useWriteContract } from "wagmi";
-import { KINDS, useActivity, useMemberStats, useMerchantFlags, usePot, useProposals, type ActivityItem, type ProposalView } from "@/components/usePot";
+import { isOpen, KINDS, useActivity, useWaitingForMe, useMemberStats, useMerchantFlags, usePot, useProposals, type ActivityItem, type ProposalView } from "@/components/usePot";
 import { useToken, useTokenBalance } from "@/components/useToken";
 import { useTx, type TxState } from "@/components/useTx";
 import { potAbi } from "@/lib/abi";
@@ -32,9 +32,12 @@ export default function PotPage() {
   const { address: me } = useAccount();
   const p = usePot(pot);
   const potName = p.data?.name;
+  const canVote = Boolean(me && !p.data?.closed && p.data?.members.some((m) => sameAddress(m, me)));
+  const waiting = useWaitingForMe(pot, p.data?.proposalCount, me, canVote).length;
   useEffect(() => {
-    if (potName) document.title = `${potName} · PotPilot`;
-  }, [potName]);
+    // "(2) Rome trip · PotPilot": a member sees from the tab that a vote is waiting for them.
+    if (potName) document.title = `${waiting ? `(${waiting}) ` : ""}${potName} · PotPilot`;
+  }, [potName, waiting]);
 
   if (!pot) return <Shell><div className="notice bad">That isn&apos;t a pot address.</div></Shell>;
   if (p.notFound) return <Shell><div className="notice bad">No pot at {short(pot)} on {net.label}. Check the network in the header.</div></Shell>;
@@ -300,8 +303,8 @@ function Proposals({ pot, d, isMember }: { pot: Address; d: Pot; isMember: boole
   const { writeContractAsync } = useWriteContract();
   const props = useProposals(pot, d.proposalCount, me);
   const tx = useTx();
-  const now = Math.floor(Date.now() / 1000);
-  const open = props.list.filter((p) => !p.executed && !p.cancelled && now < Number(p.expiresAt));
+  const open = props.list.filter((p) => isOpen(p));
+  const mine = isMember && !d.closed ? open.filter((p) => !p.iApproved).length : 0;
   const past = props.list.filter((p) => !open.includes(p)).slice(0, 5);
 
   const act = (fn: "approve" | "cancel", id: number) =>
@@ -314,7 +317,10 @@ function Proposals({ pot, d, isMember }: { pot: Address; d: Pot; isMember: boole
   return (
     <div className="card">
       <div className="section-head">
-        <h2>Group decisions</h2>
+        <h2>
+          Group decisions
+          {mine > 0 && <span className="tag agent waiting">{mine} waiting for you</span>}
+        </h2>
         <span className="fine">
           {d.threshold} approval{d.threshold === 1 ? "" : "s"} needed · open 3 days
         </span>

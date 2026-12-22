@@ -311,6 +311,7 @@ details[open].card summary .caret { transform: rotate(180deg); }
 .activity-row a { text-decoration: none; }
 .good-text { color: var(--good); }
 .tag.agent { background: var(--accent-soft); color: var(--accent-text); }
+.tag.waiting { margin-left: 10px; vertical-align: middle; font-size: 12px; }
 .eyebrow a { color: inherit; text-decoration: none; }
 
 
