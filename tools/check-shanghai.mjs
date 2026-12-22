@@ -15,14 +15,39 @@ function* artifacts(dir) {
   }
 }
 
-// Walk real instructions, skipping PUSH data and the trailing CBOR metadata.
+// solc's CBOR metadata blob starts with a map holding "ipfs" (a2/a3 64 'ipfs') and ends with
+// "solc" + a 3-byte version, followed by the blob's 2-byte length.
+const IPFS = Buffer.from("6469706673", "hex");
+const SOLC = Buffer.from("64736f6c6343", "hex");
+
+/** Byte ranges [start, end) of every metadata blob, including those of contracts embedded with `new`. */
+function metadataRanges(code) {
+  const ranges = [];
+  for (let i = code.indexOf(IPFS); i !== -1; i = code.indexOf(IPFS, i + 1)) {
+    const start = i - 1;
+    if (start < 0 || (code[start] !== 0xa2 && code[start] !== 0xa3)) continue;
+    const solc = code.indexOf(SOLC, i);
+    if (solc === -1) continue;
+    const lenAt = solc + SOLC.length + 3;
+    if (lenAt + 2 > code.length || code.readUInt16BE(lenAt) !== lenAt - start) continue;
+    ranges.push([start, lenAt + 2]);
+  }
+  return ranges;
+}
+
+// Walk real instructions, skipping PUSH data and every CBOR metadata blob. A factory carries the
+// creation code of the contracts it deploys, metadata included, so those blobs sit mid-bytecode.
 function findBad(hex) {
   const code = Buffer.from(hex.replace(/^0x/, ""), "hex");
   if (code.length === 0) return [];
-  const metaLen = code.length >= 2 ? code.readUInt16BE(code.length - 2) + 2 : 0;
-  const end = metaLen < code.length ? code.length - metaLen : code.length;
+  const skip = metadataRanges(code);
   const bad = [];
-  for (let i = 0; i < end; i++) {
+  for (let i = 0; i < code.length; i++) {
+    const r = skip.find(([a, b]) => i >= a && i < b);
+    if (r) {
+      i = r[1] - 1;
+      continue;
+    }
     const op = code[i];
     if (CANCUN_ONLY[op]) bad.push(`${CANCUN_ONLY[op]} at byte ${i}`);
     if (op >= 0x60 && op <= 0x7f) i += op - 0x5f;
