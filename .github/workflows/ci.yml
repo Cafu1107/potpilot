@@ -64,4 +64,5 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r typecheck
+      - run: pnpm --filter web test
       - run: pnpm build

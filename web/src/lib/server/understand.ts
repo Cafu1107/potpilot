@@ -3,7 +3,9 @@ import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { ApiError as GeminiApiError, GoogleGenAI } from "@google/genai";
 import { z } from "zod";
-import type { Address } from "viem";
+import { withRules, type Candidate, type Intent, type Reader } from "./rules";
+
+export { withRules, type Candidate, type Intent, type Reader };
 
 /**
  * Turns a member's sentence ("pay the museum 12 for 4 tickets") into ONE candidate payment.
@@ -21,20 +23,6 @@ import type { Address } from "viem";
  * Without a key, or if the call fails or hits a rate limit, a small rule-based parser takes over,
  * so the demo always works. Every reply says which reader produced it.
  */
-
-export interface Candidate {
-  address: Address;
-  name: string;
-  /** Allowed by the pot right now (the agent may pay it on its own, within the caps). */
-  allowed: boolean;
-  aliases?: string[];
-}
-
-export type Intent =
-  | { kind: "pay"; merchant: Candidate; amount: string; memo: string; by: Reader }
-  | { kind: "none"; reason: string; by: Reader };
-
-export type Reader = "gemini" | "claude" | "rules";
 
 const MODEL = "claude-opus-5-5";
 const GEMINI_MODEL = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
@@ -163,17 +151,4 @@ async function withClaude(c: Anthropic, text: string, merchants: Candidate[]): P
   );
   if (response.stop_reason === "refusal" || !response.parsed_output) return withRules(text, merchants);
   return toIntent(response.parsed_output, merchants, "claude") ?? withRules(text, merchants);
-}
-
-/** Plain matching: the first number is the amount, a merchant name or alias picks the merchant. */
-export function withRules(text: string, merchants: Candidate[]): Intent {
-  const lower = text.toLocaleLowerCase("tr");
-  if (/0x[0-9a-f]{40}/i.test(text)) {
-    return { kind: "none", reason: "I only pay merchants by name. To add a new address, propose it to the group.", by: "rules" };
-  }
-  const hit = merchants.find((m) => [m.name, ...(m.aliases ?? [])].some((w) => lower.includes(w.toLocaleLowerCase("tr"))));
-  const num = /(\d+(?:[.,]\d{1,6})?)/.exec(text)?.[1]?.replace(",", ".");
-  if (!hit) return { kind: "none", reason: "I couldn't tell which merchant you mean. Use a name from the pot's merchant list.", by: "rules" };
-  if (!num) return { kind: "none", reason: `How much should I pay ${hit.name}?`, by: "rules" };
-  return { kind: "pay", merchant: hit, amount: num, memo: text.slice(0, 100), by: "rules" };
 }
