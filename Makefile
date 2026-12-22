@@ -29,6 +29,7 @@ install: ## Fetch Solidity libs and JS packages
 build: ## Compile contracts and check they are Shanghai-safe
 	cd contracts && forge build
 	node tools/check-shanghai.mjs contracts/out
+	node tools/gen-abi.mjs
 
 test: ## Unit tests (local, no network)
 	cd contracts && forge test --no-match-path 'test/fork/*' -vv

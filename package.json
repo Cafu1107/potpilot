@@ -6,14 +6,15 @@
   "license": "MIT",
   "packageManager": "pnpm@10.8.1",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.18"
   },
   "scripts": {
     "dev": "pnpm --filter web dev",
     "build": "pnpm --filter web build",
     "typecheck": "pnpm -r typecheck",
     "example": "pnpm --filter examples run",
-    "check:shanghai": "node tools/check-shanghai.mjs contracts/out"
+    "check:shanghai": "node tools/check-shanghai.mjs contracts/out",
+    "gen:abi": "node tools/gen-abi.mjs"
   },
   "pnpm": {
     "overrides": {

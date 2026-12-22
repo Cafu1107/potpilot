@@ -22,6 +22,8 @@ jobs:
         run: cd contracts && forge build --sizes
       - name: Shanghai opcode check
         run: node tools/check-shanghai.mjs contracts/out
+      - name: The app's ABI matches the contracts
+        run: node tools/gen-abi.mjs --check
       - name: Unit, fuzz and invariant tests
         run: cd contracts && forge test --no-match-path 'test/fork/*' -vv
       - name: Gas snapshot is current

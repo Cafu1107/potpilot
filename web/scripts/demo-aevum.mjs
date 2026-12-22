@@ -29,7 +29,7 @@ const chain = { id: CHAIN_ID, name: "aevum", nativeCurrency: { name: "tQDAY", sy
 const pub = createPublicClient({ chain, transport: http(RPC) });
 const me = privateKeyToAccount(process.env.DEMO_PRIVATE_KEY);
 const wallet = createWalletClient({ account: me, chain, transport: http(RPC) });
-const { potAbi, potFactoryAbi } = await import("./abi.mjs");
+const { potAbi, potFactoryAbi } = await import("../src/lib/abi.ts");
 const erc20 = [
   { type: "function", name: "approve", stateMutability: "nonpayable", inputs: [{ name: "s", type: "address" }, { name: "a", type: "uint256" }], outputs: [{ type: "bool" }] },
   { type: "function", name: "balanceOf", stateMutability: "view", inputs: [{ name: "a", type: "address" }], outputs: [{ type: "uint256" }] },

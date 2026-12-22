@@ -44,7 +44,7 @@ const keys = [
 const [alice, bob, cem] = keys.map((k) => privateKeyToAccount(k));
 const wallet = (account) => createWalletClient({ account, chain, transport: http(RPC) });
 
-const { potAbi, potFactoryAbi } = await import("./abi.mjs");
+const { potAbi, potFactoryAbi } = await import("../src/lib/abi.ts");
 const erc20 = [
   { type: "function", name: "approve", stateMutability: "nonpayable", inputs: [{ name: "s", type: "address" }, { name: "a", type: "uint256" }], outputs: [{ type: "bool" }] },
   { type: "function", name: "balanceOf", stateMutability: "view", inputs: [{ name: "a", type: "address" }], outputs: [{ type: "uint256" }] },
