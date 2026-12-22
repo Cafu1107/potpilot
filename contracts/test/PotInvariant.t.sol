@@ -20,6 +20,7 @@ contract PotHandler is Test {
     uint256 public ghostRefunded; // every token that left the pot as a refund
     uint256 public ghostRuleBreaks; // agent payments that went through although a rule said no
     uint256 public ghostPaidWhilePaused; // agent payments that went through while the pot was paused
+    uint256 public ghostWindowBreaks; // agent payments that took the last 24 hours over the daily cap
     uint256 public calls;
 
     struct Payment {
@@ -47,6 +48,14 @@ contract PotHandler is Test {
         return (p.at, p.amount);
     }
 
+    function _agentSpentInLast24Hours() internal view returns (uint256 total) {
+        for (uint256 i = _agentPayments.length; i > 0; --i) {
+            Payment memory p = _agentPayments[i - 1];
+            if (p.at + 1 days <= block.timestamp) break;
+            total += p.amount;
+        }
+    }
+
     // ---------- actions ----------
 
     function deposit(uint256 who, uint256 amount) external {
@@ -68,6 +77,7 @@ contract PotHandler is Test {
         bool wasPaused = pot.paused();
         bool allowed = pot.isMerchant(merchant);
         uint256 cap = pot.perTxCap();
+        uint256 daily = pot.dailyCap();
         uint256 before = token.balanceOf(merchant);
 
         vm.prank(agent);
@@ -78,6 +88,7 @@ contract PotHandler is Test {
                 _agentPayments.push(Payment(uint64(block.timestamp), amount));
                 if (!allowed || amount > cap) ghostRuleBreaks++;
                 if (wasPaused) ghostPaidWhilePaused++;
+                if (_agentSpentInLast24Hours() > daily) ghostWindowBreaks++;
             }
         } catch {}
     }
@@ -205,6 +216,11 @@ contract PotInvariantTest is Test {
     /// @notice The agent never paid a merchant the group had not allowed, or more than one payment's cap.
     function invariant_agentStaysInsideTheRules() public view {
         assertEq(handler.ghostRuleBreaks(), 0, "agent payment outside the rules");
+    }
+
+    /// @notice In no 24 hours, wherever they start (midnight or not), does the agent spend more than the daily cap.
+    function invariant_dailyCapHoldsInAny24Hours() public view {
+        assertEq(handler.ghostWindowBreaks(), 0, "agent spent over the daily cap within 24 hours");
     }
 
     /// @notice A paused pot lets the agent pay nothing at all.

@@ -206,13 +206,47 @@ contract PotTest is Test {
         vm.stopPrank();
     }
 
-    function test_agentPay_dailyCapResetsNextDay() public {
+    function test_agentPay_dailyCapComesBackAfter24Hours() public {
         vm.startPrank(agent);
         pot.agentPay(keccak256("a"), museum, 10e6, "");
         pot.agentPay(keccak256("b"), museum, 10e6, "");
-        vm.warp(block.timestamp + 1 days);
+        vm.warp(block.timestamp + 1 days + 1 hours);
         assertEq(pot.agentRemainingToday(), DAILY);
         pot.agentPay(keccak256("c"), museum, 10e6, "");
+        vm.stopPrank();
+    }
+
+    function test_agentPay_noDoubleSpendAcrossMidnight() public {
+        // 23:59 UTC: spend the whole day's cap.
+        vm.warp((block.timestamp / 1 days + 1) * 1 days - 1 minutes);
+        vm.startPrank(agent);
+        pot.agentPay(keccak256("a"), museum, 10e6, "");
+        pot.agentPay(keccak256("b"), museum, 10e6, "");
+        pot.agentPay(keccak256("c"), museum, 5e6, "");
+        // 00:01 UTC, two minutes later: still nothing left, the cap covers any 24 hours.
+        vm.warp(block.timestamp + 2 minutes);
+        assertEq(pot.agentRemainingToday(), 0);
+        assertFalse(pot.agentPay(keccak256("d"), museum, 1e6, ""));
+        // Just under 24 hours after the first payment it is still blocked, after 24 hours it is free again.
+        vm.warp(block.timestamp + 23 hours);
+        assertEq(pot.agentRemainingToday(), 0);
+        vm.warp(block.timestamp + 1 hours);
+        assertEq(pot.agentRemainingToday(), DAILY);
+        assertTrue(pot.agentPay(keccak256("e"), museum, 10e6, ""));
+        vm.stopPrank();
+    }
+
+    function test_agentPay_dailyCapIsARolling24Hours() public {
+        vm.startPrank(agent);
+        pot.agentPay(keccak256("a"), museum, 10e6, ""); // t = 0
+        vm.warp(block.timestamp + 12 hours);
+        pot.agentPay(keccak256("b"), museum, 10e6, ""); // t = 12 h
+        assertEq(pot.spentToday(), 20e6);
+        vm.warp(block.timestamp + 13 hours); // t = 25 h: the first payment has left the window
+        assertEq(pot.spentToday(), 10e6);
+        assertEq(pot.agentRemainingToday(), DAILY - 10e6);
+        vm.warp(block.timestamp + 12 hours); // t = 37 h: both have left
+        assertEq(pot.spentToday(), 0);
         vm.stopPrank();
     }
 

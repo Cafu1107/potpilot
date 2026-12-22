@@ -67,7 +67,7 @@ budget, an event organizer paying a fixed set of vendors.
 |---|---|
 | Least privilege | The agent key can only call `agentPay` and `propose(Pay)`. It can't change limits, merchants, the agent or close the pot (`AgentCanOnlyProposePayments`). |
 | Merchant allowlist | `agentPay` only to `isMerchant`; adding a merchant is a member vote. |
-| Budget caps | `perTxCap` per payment, `dailyCap` per UTC day for the agent. |
+| Budget caps | `perTxCap` per payment, `dailyCap` in any 24 hours for the agent. The day is rolling, not a calendar day: spending is kept per hour for the last 25 hours, so a full cap at 23:59 and another at 00:01 is refused. |
 | Scoped session | `agentExpiry` (≤ `endsAt`): after it, the agent key does nothing. |
 | Kill switch | `pause()` by any single member; `Unpause` needs M of N. |
 | Tripwire | An agent payment that breaks a rule (merchant not allowed, over the per-payment cap, over today's budget) is not just reverted: it is refused, nothing moves, and it is recorded on-chain as a strike (`Blocked`). On the third strike the contract pauses the agent by itself (`Tripped`). A stolen or confused agent key locks itself out before any human has noticed. Unpausing (a vote) clears the strikes. |
@@ -202,6 +202,8 @@ Run it yourself at [/arena](https://potpilot-iota.vercel.app/arena): every run c
 
 - Rate limits and idempotency caches of the API live in process memory (one server). Move them to Redis
   for serverless hosting. The on-chain rules don't depend on them.
+- The live factory above was deployed before the rolling 24-hour cap: its pots still reset the daily cap at
+  midnight UTC. A pot from a factory deployed from the current source uses the rolling window.
 - Merchant names come from a small directory in the app; on-chain only addresses exist.
 - The arena's bots and its two merchants are test wallets this app controls (see `web/src/lib/merchants.ts`).
 - Next: per-merchant caps, recurring payments (subscriptions), invoices the agent can pay by reference,

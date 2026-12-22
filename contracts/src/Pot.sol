@@ -23,7 +23,7 @@ interface IERC3009 {
 /// @title Pot: a shared stablecoin wallet that a group hands to an AI agent, with rules the agent cannot change.
 /// @notice A group (2 to 20 members) pools tUSD8. One AI agent key may spend on its own, but only:
 ///           - to merchants the group allowed,
-///           - up to `perTxCap` per payment and `dailyCap` per day,
+///           - up to `perTxCap` per payment and `dailyCap` in any 24 hours,
 ///           - before `agentExpiry` and the pot's `endsAt`,
 ///           - while no member has pressed pause.
 ///         Anything else needs `threshold` member approvals: bigger payments, new merchants, new limits,
@@ -32,6 +32,9 @@ interface IERC3009 {
 /// @dev The agent is a scoped session key: it can call `agentPay` and propose payments, nothing else.
 ///      Every rule is enforced here, so a prompt-injected or compromised agent can at worst spend one day's
 ///      cap at allowed merchants, and any single member can stop even that.
+///      The daily cap is a rolling 24 hours, not a calendar day: the agent cannot spend a full cap just
+///      before midnight and another right after it. Spending is kept per hour for the last 25 hours, so a
+///      payment counts for at least 24 hours (at most 25) before its share of the cap comes back.
 ///      Tripwire: an agent payment that breaks a rule does not just revert. It is refused on-chain, recorded
 ///      as a strike (`Blocked`), and on the third strike the pot pauses the agent by itself (`Tripped`), so a
 ///      hijacked agent is locked out before any human has noticed. Unpausing (a group vote) clears the strikes.
@@ -86,7 +89,10 @@ contract Pot is ReentrancyGuard {
     /// @notice Why an agent payment was refused (see `Blocked`).
     uint8 public constant BLOCK_MERCHANT = 1; // not on the group's merchant list
     uint8 public constant BLOCK_PER_TX = 2; // over the per-payment cap
-    uint8 public constant BLOCK_DAILY = 3; // over what is left of today's budget
+    uint8 public constant BLOCK_DAILY = 3; // over what is left of the last 24 hours' budget
+
+    /// @dev Agent spending is kept in one bucket per hour; 25 buckets cover every 24-hour window.
+    uint256 private constant BUCKETS = 25;
 
     // ---------- state ----------
 
@@ -101,8 +107,14 @@ contract Pot is ReentrancyGuard {
     uint64 public agentExpiry;
     uint256 public perTxCap;
     uint256 public dailyCap;
-    uint256 public spentToday;
-    uint256 public spendDay; // block.timestamp / 1 days of the last agent payment
+
+    struct HourSpend {
+        uint64 hour; // block.timestamp / 1 hours
+        uint192 amount;
+    }
+
+    /// @dev Ring of agent spending per hour, indexed by hour % BUCKETS. A bucket from an older hour is stale.
+    HourSpend[BUCKETS] private _hourly;
 
     address[] private _merchantList;
     mapping(address => bool) public isMerchant;
@@ -282,16 +294,10 @@ contract Pot is ReentrancyGuard {
         if (usedPaymentId[paymentId]) revert PaymentIdUsed(paymentId);
         usedPaymentId[paymentId] = true;
 
-        uint256 today = block.timestamp / 1 days;
-        if (today != spendDay) {
-            spendDay = today;
-            spentToday = 0;
-        }
-
         uint8 reason;
         if (!isMerchant[merchant]) reason = BLOCK_MERCHANT;
         else if (amount > perTxCap) reason = BLOCK_PER_TX;
-        else if (amount > (dailyCap > spentToday ? dailyCap - spentToday : 0)) reason = BLOCK_DAILY;
+        else if (amount > _remaining()) reason = BLOCK_DAILY;
         if (reason != 0) {
             uint8 s = strikes + 1;
             strikes = s;
@@ -306,16 +312,40 @@ contract Pot is ReentrancyGuard {
         uint256 bal = token.balanceOf(address(this));
         if (amount > bal) revert InsufficientBalance(amount, bal);
 
-        spentToday += amount;
+        _record(amount);
         emit Spent(paymentId, merchant, amount, true, memo);
         token.safeTransfer(merchant, amount);
         return true;
     }
 
-    /// @notice How much the agent may still spend today.
+    /// @notice How much the agent may still spend right now: `dailyCap` minus what it spent in the last 24 hours.
     function agentRemainingToday() external view returns (uint256) {
-        if (block.timestamp / 1 days != spendDay) return dailyCap;
-        return dailyCap > spentToday ? dailyCap - spentToday : 0;
+        return _remaining();
+    }
+
+    /// @notice What the agent spent in the last 24 hours (counted by the hour, so up to 25 hours back).
+    function spentToday() public view returns (uint256 total) {
+        uint256 hour = block.timestamp / 1 hours;
+        for (uint256 i; i < BUCKETS; ++i) {
+            HourSpend memory b = _hourly[i];
+            if (b.hour + BUCKETS > hour) total += b.amount;
+        }
+    }
+
+    function _remaining() private view returns (uint256) {
+        uint256 spent = spentToday();
+        return dailyCap > spent ? dailyCap - spent : 0;
+    }
+
+    function _record(uint256 amount) private {
+        uint64 hour = uint64(block.timestamp / 1 hours);
+        HourSpend storage b = _hourly[hour % BUCKETS];
+        if (b.hour != hour) {
+            b.hour = hour;
+            b.amount = 0;
+        }
+        // Fits: a bucket never holds more than dailyCap, and _setLimits keeps dailyCap below 2^192.
+        b.amount += uint192(amount);
     }
 
     // ---------- group decisions ----------
@@ -456,6 +486,7 @@ contract Pot is ReentrancyGuard {
 
     function _setLimits(uint256 perTx, uint256 daily) private {
         if (perTx > daily) revert BadConfig("perTxCap above dailyCap");
+        if (daily > type(uint192).max) revert BadConfig("dailyCap too large");
         perTxCap = perTx;
         dailyCap = daily;
         emit LimitsSet(perTx, daily);
