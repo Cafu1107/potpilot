@@ -19,3 +19,8 @@ local = "http://127.0.0.1:8545"
 
 [fmt]
 line_length = 110
+
+[invariant]
+runs = 256
+depth = 100
+fail_on_revert = false
