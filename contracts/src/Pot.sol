@@ -98,7 +98,7 @@ contract Pot is ReentrancyGuard {
 
     IERC20 public immutable token;
     string public name;
-    uint8 public threshold;
+    uint8 public immutable threshold;
 
     address[] private _members;
     mapping(address => bool) public isMember;
@@ -120,7 +120,7 @@ contract Pot is ReentrancyGuard {
     mapping(address => bool) public isMerchant;
     mapping(address => bool) private _everListed;
 
-    uint64 public endsAt;
+    uint64 public immutable endsAt;
     bool public paused;
     /// @notice Agent payments refused since the last unpause. At `MAX_STRIKES` the agent is paused.
     uint8 public strikes;
@@ -294,7 +294,7 @@ contract Pot is ReentrancyGuard {
         if (usedPaymentId[paymentId]) revert PaymentIdUsed(paymentId);
         usedPaymentId[paymentId] = true;
 
-        uint8 reason;
+        uint8 reason = 0; // 0 = allowed
         if (!isMerchant[merchant]) reason = BLOCK_MERCHANT;
         else if (amount > perTxCap) reason = BLOCK_PER_TX;
         else if (amount > _remaining()) reason = BLOCK_DAILY;
@@ -339,6 +339,8 @@ contract Pot is ReentrancyGuard {
 
     function _record(uint256 amount) private {
         uint64 hour = uint64(block.timestamp / 1 hours);
+        // A ring index, not randomness.
+        // slither-disable-next-line weak-prng
         HourSpend storage b = _hourly[hour % BUCKETS];
         if (b.hour != hour) {
             b.hour = hour;
@@ -483,6 +485,8 @@ contract Pot is ReentrancyGuard {
     function claimRefund() external nonReentrant {
         if (!closed) revert PotNotClosed();
         uint256 amount = refundOf(msg.sender);
+        // Our own computed share, not a balance someone else can move.
+        // slither-disable-next-line incorrect-equality
         if (amount == 0) revert NothingToRefund();
         refunded[msg.sender] = true;
         emit Refunded(msg.sender, amount);

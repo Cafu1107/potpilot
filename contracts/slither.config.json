@@ -1,0 +1,7 @@
+{
+  "filter_paths": "lib/|test/|script/|src/mocks/",
+  "exclude_informational": true,
+  "exclude_optimization": false,
+  "detectors_to_exclude": "timestamp",
+  "_comment_timestamp": "The rules are time-based on purpose (proposal TTL, agent expiry, pot end, the rolling 24-hour cap). A validator can shift block.timestamp by seconds, which moves none of them meaningfully."
+}
